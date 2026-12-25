@@ -1,6 +1,11 @@
 import React, { useEffect, useId, useState } from 'react'
 
+import Explanation, { parseExplanation } from './explanation'
 import {
+  ChangeFootnote,
+  ChangeImpact,
+  ChangeImpactFailed,
+  changeSummaryIds,
   ImpactFootnote,
   impactSummaryIds,
   isSpamImpactResponse,
@@ -16,12 +21,21 @@ import { CheckIcon, TriangleAlertIcon } from '@components/ui/icons'
 import SectionHeading from '@components/ui/section-heading'
 import Spinner from '@components/ui/spinner'
 import { getAccount, postSpamImpact, postSpamSuggestions, putAccount } from '@services/emails'
-import { applySuggestions, SPAM_FILTER_LIST_LIMIT, wouldExceedLimits } from '@services/spam-impact'
+import {
+  applySuggestions,
+  sameBlockSuspiciousSenders,
+  SPAM_FILTER_LIST_LIMIT,
+  wouldExceedLimits,
+} from '@services/spam-impact'
 import {
   DEFAULT_SPAM_FILTER,
   HttpError,
+  SpamChangeImpact,
+  SpamExplanation,
   SpamFilter,
   SpamImpactResponse,
+  SpamPhraseImpact,
+  SpamSettingChange,
   SpamSuggestion,
   SpamSuggestionKind,
   SpamSuggestionLevel,
@@ -44,7 +58,12 @@ type DialogState = 'loading' | 'results' | 'zero' | 'quota' | 'unavailable' | 'f
 type ImpactState =
   { status: 'idle' } | { status: 'checking' } | { response: SpamImpactResponse; status: 'done' } | { status: 'failed' }
 
-const KINDS: ReadonlySet<SpamSuggestionKind> = new Set(['addBlockPhrase', 'removeTrustedSender', 'raiseSensitivity'])
+const KINDS: ReadonlySet<SpamSuggestionKind> = new Set([
+  'addBlockPhrase',
+  'blockSuspiciousSenders',
+  'removeTrustedSender',
+  'raiseSensitivity',
+])
 
 // The groups, from the changes least likely to catch wanted mail to the most.
 const LEVELS: readonly { help: string; level: SpamSuggestionLevel; title: string }[] = [
@@ -62,8 +81,35 @@ const LEVELS: readonly { help: string; level: SpamSuggestionLevel; title: string
 ]
 const LEVEL_NAMES: ReadonlySet<unknown> = new Set(LEVELS.map(({ level }) => level))
 
-// Aggressive suggestions start unticked; the rest start ticked.
-const pickedByDefault = ({ level }: SpamSuggestion): boolean => level !== 'aggressive'
+// Aggressive suggestions start unticked, and so does an account setting that is off by default; the rest start ticked.
+const pickedByDefault = ({ kind, level }: SpamSuggestion): boolean =>
+  level !== 'aggressive' && kind !== 'blockSuspiciousSenders'
+
+// Every other kind changes a setting.
+const isPhrase = ({ kind }: SpamSuggestion): boolean => kind === 'addBlockPhrase'
+const isSetting = (suggestion: SpamSuggestion): suggestion is SpamSuggestion & SpamSettingChange =>
+  !isPhrase(suggestion)
+
+// The API answers phrases and changes in the order they were sent, so row i of each owns answer i.
+const phraseAnswer = (
+  response: SpamImpactResponse,
+  suggestions: SpamSuggestion[],
+  suggestion: SpamSuggestion,
+): SpamPhraseImpact | undefined => response.phrases[suggestions.filter(isPhrase).indexOf(suggestion)]
+const changeAnswer = (
+  response: SpamImpactResponse,
+  suggestions: SpamSuggestion[],
+  suggestion: SpamSuggestion,
+): SpamChangeImpact | undefined =>
+  response.changes?.[suggestions.filter(isSetting).findIndex(({ id }) => id === suggestion.id)]
+
+// Whether the check found Inbox emails this row would catch, for a row of either sort.
+const catchesInbox = (
+  response: SpamImpactResponse,
+  suggestions: SpamSuggestion[],
+  suggestion: SpamSuggestion,
+): boolean =>
+  ((isPhrase(suggestion) ? phraseAnswer : changeAnswer)(response, suggestions, suggestion)?.inbox.count ?? 0) > 0
 
 interface Selection {
   // The rows we picked for the person, less any we unticked once the check found them in the Inbox.
@@ -78,7 +124,7 @@ const startSelection = (ids: string[]): Selection => ({ defaults: new Set(ids), 
 const without = (ids: ReadonlySet<string>, removed: ReadonlySet<string>): ReadonlySet<string> =>
   new Set([...ids].filter((id) => !removed.has(id)))
 
-// Unticks our picks whose phrase matches Inbox mail, unless the person has already changed the picks.
+// Unticks our picks that would catch Inbox mail, unless the person has already changed the picks.
 const untickInboxMatches = (selection: Selection, matching: ReadonlySet<string>): Selection =>
   selection.touched
     ? selection
@@ -106,6 +152,20 @@ const stateMessages = (
   },
 })
 
+// The no-suggestions message when the API said why the email got through.
+const explainedZeroMessage = (
+  name: React.ReactNode,
+  { outcome }: SpamExplanation,
+): { detail: string; lead: React.ReactNode } => ({
+  detail: "It's still in Spam, and you can change your spam filter anytime in Settings.",
+  lead:
+    outcome === 'caughtNow' ? (
+      <>You don&apos;t need a rule change for {name}.</>
+    ) : (
+      <>We didn&apos;t find a good rule change for {name}.</>
+    ),
+})
+
 // Why a footer button can't act yet, shown when it is pressed.
 const NOTHING_PICKED = 'Pick at least one change to apply.'
 const WAIT_FOR_APPLY = 'Wait until we finish applying your changes.'
@@ -119,14 +179,48 @@ const OVER_LIMIT: Readonly<Record<'blockPhrases' | 'trustedSenders', string>> = 
 
 const plural = (count: number, one: string, many: string): string => (count === 1 ? one : many)
 
-// The screen-reader summary once the check is done. An incomplete Inbox check says so first, since
-// any count it gives could be short.
-const impactDoneStatus = (response: SpamImpactResponse): string => {
-  if (response.inboxIncomplete) return " We couldn't check all of your Inbox."
-  const inboxMatching = response.phrases.filter((impact) => impact.inbox.count > 0).length
-  return inboxMatching > 0
-    ? ` ${inboxMatching} suggested ${plural(inboxMatching, 'phrase matches', 'phrases match')} emails in your Inbox.`
-    : ' We finished checking your mail.'
+const countCatching = (impacts: { inbox: { count: number } }[]): number =>
+  impacts.filter(({ inbox }) => inbox.count > 0).length
+
+// An incomplete Inbox check says so instead of giving a count, since the count could be short.
+const phraseStatus = ({ inboxIncomplete, phrases }: SpamImpactResponse): string => {
+  if (inboxIncomplete) return " We couldn't check all of your Inbox."
+  const matching = countCatching(phrases)
+  return matching > 0
+    ? ` ${matching} suggested ${plural(matching, 'phrase matches', 'phrases match')} emails in your Inbox.`
+    : ''
+}
+
+const settingStatus = ({ changes = [] }: SpamImpactResponse): string => {
+  const catching = countCatching(changes)
+  return [
+    catching > 0
+      ? ` ${catching} suggested settings ${plural(catching, 'change', 'changes')} would have sent Inbox emails to Spam.`
+      : '',
+    changes.some(({ unknown }) => unknown > 0)
+      ? " We can't tell what settings changes would do to some Inbox emails."
+      : '',
+  ].join('')
+}
+
+// The screen-reader summary once the check is done. An older API asked about settings alone answers nothing, so
+// there is nothing to say.
+const impactDoneStatus = (response: SpamImpactResponse): string =>
+  response.phrases.length === 0 && response.changes === undefined
+    ? ''
+    : `${phraseStatus(response)}${settingStatus(response)}` || ' We finished checking your mail.'
+
+// The warning above the groups, for the picks the check found would catch Inbox mail.
+const pickWarning = (phrases: number, settings: number): string => {
+  if (phrases > 0 && settings > 0) {
+    return 'Some of your picks would catch mail like emails in your Inbox. Those emails stay put, but new mail like them will go to Spam, unless it comes from a trusted sender.'
+  }
+  if (settings > 0) {
+    return `${plural(settings, 'A picked settings change', 'Picked settings changes')} would have sent emails in your Inbox to Spam. Those emails stay put, but new mail like them will go to Spam.`
+  }
+  return phrases === 1
+    ? 'A picked phrase matches emails in your Inbox. Those emails stay put, but new mail containing it will go to Spam, unless it comes from a trusted sender.'
+    : 'Picked phrases match emails in your Inbox. Those emails stay put, but new mail containing them will go to Spam, unless it comes from a trusted sender.'
 }
 
 const capitalize = (value: string): string => value.charAt(0).toUpperCase() + value.slice(1)
@@ -135,6 +229,8 @@ const changeLabel = (suggestion: SpamSuggestion): React.ReactNode => {
   switch (suggestion.kind) {
     case 'addBlockPhrase':
       return <>Add “{suggestion.value}” to block phrases</>
+    case 'blockSuspiciousSenders':
+      return 'Turn on “Send suspicious senders to Spam”'
     case 'removeTrustedSender':
       return (
         <>
@@ -187,11 +283,12 @@ const validSuggestions = (received: unknown): { fromBeforeLevels: boolean; valid
   }
 }
 
-// Add-only and remove-only lists, so a change of length or level is a change of filter.
+// Add-only and remove-only lists, so a change of length, level or setting is a change of filter.
 const filterChanged = (before: SpamFilter, after: SpamFilter): boolean =>
   before.blockPhrases.length !== after.blockPhrases.length ||
   before.trustedSenders.length !== after.trustedSenders.length ||
-  before.sensitivity !== after.sensitivity
+  before.sensitivity !== after.sensitivity ||
+  !sameBlockSuspiciousSenders(before, after)
 
 // The filter with the picks applied, and how many of them changed it.
 const applyCounted = (base: SpamFilter, picks: SpamSuggestion[]): { changed: number; spamFilter: SpamFilter } =>
@@ -203,7 +300,7 @@ const applyCounted = (base: SpamFilter, picks: SpamSuggestion[]): { changed: num
     { changed: 0, spamFilter: base },
   )
 
-// The line for a row that is not a block phrase. Block phrases show the API's answer instead.
+// The line for a settings row when the API's answer has no `changes`: it is older than that check.
 const ImpactLine = ({ id, suggestion }: { id: string; suggestion: SpamSuggestion }): React.ReactNode =>
   suggestion.kind === 'raiseSensitivity' && suggestion.value === 'high' ? (
     <span className="mt-1.5 flex items-start gap-1.5 text-xs" id={id} style={{ color: 'var(--text-paper)' }}>
@@ -229,6 +326,7 @@ const SpamSuggestions = ({
   const [state, setState] = useState<DialogState>('loading')
   const [suggestions, setSuggestions] = useState<SpamSuggestion[]>([])
   const [selection, setSelection] = useState<Selection>(() => startSelection([]))
+  const [explanation, setExplanation] = useState<SpamExplanation | undefined>()
   const [errorMessage, setErrorMessage] = useState<string | undefined>()
   const [impactState, setImpactState] = useState<ImpactState>({ status: 'idle' })
   const baseId = useId()
@@ -240,6 +338,7 @@ const SpamSuggestions = ({
       setState('loading')
       setSuggestions([])
       setSelection(startSelection([]))
+      setExplanation(undefined)
       setErrorMessage(undefined)
       setImpactState({ status: 'idle' })
       return
@@ -248,28 +347,30 @@ const SpamSuggestions = ({
     // A new email gets its own check, so an answer for the last one never shows against it.
     setImpactState({ status: 'idle' })
     postSpamSuggestions(accountId, emailId)
-      .then(({ suggestions: received }) => {
+      .then(({ explanation: receivedExplanation, suggestions: received }) => {
         if (!current) return
         // The API validates these; anything malformed, of an unknown kind, or repeated is still dropped here.
         const { fromBeforeLevels, valid } = validSuggestions(received)
         setSuggestions(valid)
+        setExplanation(parseExplanation(receivedExplanation))
         setSelection(startSelection(fromBeforeLevels ? [] : valid.filter(pickedByDefault).map(({ id }) => id)))
         setState(valid.length > 0 ? 'results' : 'zero')
-        const phraseRows = valid.filter(({ kind }) => kind === 'addBlockPhrase')
-        const phrases = phraseRows.map(({ value }) => value)
-        if (phrases.length === 0) return
+        if (valid.length === 0) return
+        const phrases = valid.filter(isPhrase).map(({ value }) => value)
+        const changes = valid.filter(isSetting).map(({ kind, value }): SpamSettingChange => ({ kind, value }))
         setImpactState({ status: 'checking' })
-        postSpamImpact(accountId, phrases, emailId)
+        postSpamImpact(accountId, phrases, emailId, ...(changes.length > 0 ? [changes] : []))
           .then((response: unknown) => {
             if (!current) return
-            if (isSpamImpactResponse(response, phrases.length)) {
+            if (isSpamImpactResponse(response, phrases.length, changes.length)) {
               setImpactState({ response, status: 'done' })
               const matching = new Set(
-                phraseRows.filter((_, index) => response.phrases[index].inbox.count > 0).map(({ id }) => id),
+                valid.filter((suggestion) => catchesInbox(response, valid, suggestion)).map(({ id }) => id),
               )
               setSelection((previous) => untickInboxMatches(previous, matching))
             } else {
-              console.error('Malformed spam impact response', response)
+              // Not the response itself: it holds subjects and addresses.
+              console.error('Malformed spam impact response')
               setImpactState({ status: 'failed' })
             }
           })
@@ -289,32 +390,46 @@ const SpamSuggestions = ({
     }
   }, [open, accountId, emailId])
 
-  // Results arrive in the order the phrases were sent, so row i of the block phrases owns result i.
-  const phraseSuggestions = suggestions.filter(({ kind }) => kind === 'addBlockPhrase')
-  const inboxMatches = (suggestion: SpamSuggestion): boolean =>
-    impactState.status === 'done' &&
-    (impactState.response.phrases[phraseSuggestions.indexOf(suggestion)]?.inbox.count ?? 0) > 0
-
+  const impactResponse = impactState.status === 'done' ? impactState.response : undefined
+  const phraseCount = suggestions.filter(isPhrase).length
   const pickedSuggestions = suggestions.filter((suggestion) => selection.picked.has(suggestion.id))
   const pickedCount = pickedSuggestions.length
-  const matchingPicks = pickedSuggestions.filter(inboxMatches).length
-  // A pick with no complete answer (still checking, failed, or Inbox only partly read) asks for "anyway" too.
-  const unsureOfPicks =
-    pickedSuggestions.some(({ kind }) => kind === 'addBlockPhrase') &&
-    (impactState.status !== 'done' || impactState.response.inboxIncomplete)
-  const phraseImpactLine = (suggestion: SpamSuggestion, id: string): React.ReactNode => {
-    if (impactState.status === 'done') {
-      const impact = impactState.response.phrases[phraseSuggestions.indexOf(suggestion)]
-      return (
-        <PhraseImpact
-          checked={impactState.response.checked}
-          id={id}
-          impact={impact}
-          inboxIncomplete={impactState.response.inboxIncomplete}
-        />
-      )
+  const matchingPicks = impactResponse
+    ? pickedSuggestions.filter((suggestion) => catchesInbox(impactResponse, suggestions, suggestion))
+    : []
+  const matchingPhrases = matchingPicks.filter(isPhrase).length
+  // A pick with no complete answer (still checking, failed, or Inbox emails we can't tell about) asks for "anyway"
+  // too. A settings pick an older API didn't answer for does not.
+  const unsureOfPicks = pickedSuggestions.some(
+    (suggestion) =>
+      !impactResponse ||
+      (isPhrase(suggestion)
+        ? impactResponse.inboxIncomplete
+        : (changeAnswer(impactResponse, suggestions, suggestion)?.unknown ?? 0) > 0),
+  )
+
+  // The row's impact line, and the ids that describe its checkbox: the counts only, without the email lists, which
+  // stay readable in the label.
+  const impactLine = (suggestion: SpamSuggestion, id: string): { describedBy: string; line: React.ReactNode } => {
+    if (!impactResponse) {
+      const Failed = isPhrase(suggestion) ? PhraseImpactFailed : ChangeImpactFailed
+      return {
+        describedBy: id,
+        line: impactState.status === 'failed' ? <Failed id={id} /> : <PhraseImpactPending id={id} />,
+      }
     }
-    return impactState.status === 'failed' ? <PhraseImpactFailed id={id} /> : <PhraseImpactPending id={id} />
+    const { checked, inboxIncomplete } = impactResponse
+    const phraseImpact = isPhrase(suggestion) ? phraseAnswer(impactResponse, suggestions, suggestion) : undefined
+    if (phraseImpact) {
+      return {
+        describedBy: impactSummaryIds(id, checked),
+        line: <PhraseImpact checked={checked} id={id} impact={phraseImpact} inboxIncomplete={inboxIncomplete} />,
+      }
+    }
+    const changeImpact = changeAnswer(impactResponse, suggestions, suggestion)
+    return changeImpact
+      ? { describedBy: changeSummaryIds(id, changeImpact), line: <ChangeImpact id={id} impact={changeImpact} /> }
+      : { describedBy: id, line: <ImpactLine id={id} suggestion={suggestion} /> }
   }
 
   const defaultPickCount = selection.defaults.size
@@ -368,7 +483,7 @@ const SpamSuggestions = ({
   const primaryLabel =
     pickedCount === 0
       ? 'Apply changes'
-      : `Apply ${pickedCount} ${plural(pickedCount, 'change', 'changes')}${matchingPicks > 0 || unsureOfPicks ? ' anyway' : ''}`
+      : `Apply ${pickedCount} ${plural(pickedCount, 'change', 'changes')}${matchingPicks.length > 0 || unsureOfPicks ? ' anyway' : ''}`
 
   // One first button for every state, so the element that holds focus while loading is the same
   // one after the results (Cancel) or a message (Close) arrive.
@@ -401,7 +516,13 @@ const SpamSuggestions = ({
   )
 
   const emailName = subjectName(emailSubject)
-  const message = stateMessages(emailName)[state]
+  const message =
+    state === 'zero' && explanation ? explainedZeroMessage(emailName, explanation) : stateMessages(emailName)[state]
+  const phrasesChecked =
+    phraseCount > 0 &&
+    impactResponse !== undefined &&
+    (impactResponse.checked.inbox.total > 0 || impactResponse.checked.spam.total > 0)
+  const settingsChecked = impactResponse?.changes?.some(({ checked }) => checked > 0) ?? false
 
   return (
     <Dialog footer={footer} onCancel={handleClose} open={open} scrollable title="Suggested rule changes">
@@ -427,6 +548,15 @@ const SpamSuggestions = ({
             {impactState.status === 'done' && impactDoneStatus(impactState.response)}
             {impactState.status === 'failed' && " We couldn't check your mail."}
           </span>
+        )}
+      </div>
+      {/* A region of its own, so it is announced once and not again when the check updates the summary above. */}
+      <div role="status">
+        {explanation && (showRows || state === 'zero') && (
+          <Explanation
+            explanation={explanation}
+            needsRemoval={suggestions.some(({ kind }) => kind !== 'removeTrustedSender')}
+          />
         )}
       </div>
       {/* Mounted for every state too, so an error added later is announced. Kept in the dialog:
@@ -456,7 +586,7 @@ const SpamSuggestions = ({
               ? 'Pick the changes you want. We save nothing until you apply them.'
               : 'We picked the safer changes for you. You can change them. We save nothing until you apply them.'}
           </p>
-          {matchingPicks > 0 && (
+          {matchingPicks.length > 0 && (
             <div
               className="mb-3 flex items-start gap-2 rounded-[10px] px-3 py-2.5 text-[13px] leading-[18px]"
               role="note"
@@ -467,11 +597,7 @@ const SpamSuggestions = ({
               }}
             >
               <TriangleAlertIcon className="mt-0.5 flex-shrink-0" size={14} style={{ color: 'var(--accent)' }} />
-              <span>
-                {matchingPicks === 1
-                  ? 'A picked phrase matches emails in your Inbox. Those emails stay put, but new mail containing it will go to Spam, unless it comes from a trusted sender.'
-                  : 'Picked phrases match emails in your Inbox. Those emails stay put, but new mail containing them will go to Spam, unless it comes from a trusted sender.'}
-              </span>
+              <span>{pickWarning(matchingPhrases, matchingPicks.length - matchingPhrases)}</span>
             </div>
           )}
           <div className="flex flex-col gap-4">
@@ -493,13 +619,8 @@ const SpamSuggestions = ({
                   <ul aria-labelledby={headingId} className="flex flex-col gap-2">
                     {rows.map(({ index, suggestion }) => {
                       const reasonId = `${baseId}-${index}-reason`
-                      const impactId = `${baseId}-${index}-impact`
+                      const impact = impactLine(suggestion, `${baseId}-${index}-impact`)
                       const checked = selection.picked.has(suggestion.id)
-                      // Only the count lines describe the checkbox; the email lists stay readable in the label.
-                      const describedBy =
-                        suggestion.kind === 'addBlockPhrase' && impactState.status === 'done'
-                          ? `${reasonId} ${impactSummaryIds(impactId, impactState.response.checked)}`
-                          : `${reasonId} ${impactId}`
                       return (
                         <li key={suggestion.id}>
                           {/* The card around the Checkbox. Its padding is the Checkbox's, so a click anywhere in
@@ -520,17 +641,13 @@ const SpamSuggestions = ({
                             <Checkbox
                               checked={checked}
                               className="px-3 py-2.5"
-                              describedBy={describedBy}
+                              describedBy={`${reasonId} ${impact.describedBy}`}
                               details={
                                 <span className="block" style={{ color: 'var(--text-paper-muted)' }}>
                                   <span className="mt-0.5 block text-xs" id={reasonId}>
                                     {suggestion.reason}
                                   </span>
-                                  {suggestion.kind === 'addBlockPhrase' ? (
-                                    phraseImpactLine(suggestion, impactId)
-                                  ) : (
-                                    <ImpactLine id={impactId} suggestion={suggestion} />
-                                  )}
+                                  {impact.line}
                                 </span>
                               }
                               label={
@@ -550,16 +667,14 @@ const SpamSuggestions = ({
               )
             })}
           </div>
-          {impactState.status === 'done' &&
-            (impactState.response.checked.inbox.total > 0 || impactState.response.checked.spam.total > 0) && (
-              <div className="mt-3">
-                <ImpactFootnote
-                  checked={impactState.response.checked}
-                  mode="suggest"
-                  phraseCount={phraseSuggestions.length}
-                />
-              </div>
-            )}
+          {impactResponse && (phrasesChecked || settingsChecked) && (
+            <div className="mt-3 flex flex-col gap-2">
+              {phrasesChecked && (
+                <ImpactFootnote checked={impactResponse.checked} mode="suggest" phraseCount={phraseCount} />
+              )}
+              {settingsChecked && <ChangeFootnote />}
+            </div>
+          )}
         </>
       )}
     </Dialog>

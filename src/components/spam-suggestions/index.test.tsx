@@ -4,13 +4,16 @@ import SpamSuggestions, { SpamSuggestionsProps } from './index'
 import * as emails from '@services/emails'
 import { account, accountId, emailId, spamImpactIncomplete, spamImpactResponse } from '@test/__mocks__'
 import '@testing-library/jest-dom'
-import { act, render, screen, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import {
   Account,
   HttpError,
+  SpamChangeImpact,
+  SpamExplanation,
   SpamImpactResponse,
   SpamPhraseImpact,
+  SpamSettingChange,
   SpamSuggestion,
   SpamSuggestionsResponse,
 } from '@types'
@@ -72,6 +75,25 @@ describe('SpamSuggestions component', () => {
     reason: 'More spam is slipping by.',
     value: 'high',
   }
+  const blockSuspicious: SpamSuggestion = {
+    id: 's6',
+    kind: 'blockSuspiciousSenders',
+    level: 'targeted',
+    reason: 'This email shows both signs.',
+    value: 'on',
+  }
+  // What the check is sent for the two settings rows above.
+  const removeChange: SpamSettingChange = { kind: 'removeTrustedSender', value: '@pitch.example' }
+  const highChange: SpamSettingChange = { kind: 'raiseSensitivity', value: 'high' }
+
+  const changeImpact = (change: SpamSettingChange, impact: Partial<SpamChangeImpact> = {}): SpamChangeImpact => ({
+    ...change,
+    checked: 100,
+    inbox: { count: 0, emails: [] },
+    unknown: 0,
+    ...impact,
+  })
+
   // In the response's order, which is not the order of the groups.
   const suggestions: SpamSuggestion[] = [appDevelopment, lottery, crypto, removeSender, raiseHigh]
   // The same suggestions as an API from before levels sends them, with no level, so none is picked when they
@@ -389,7 +411,7 @@ describe('SpamSuggestions component', () => {
       await screen.findByRole('checkbox', { name: 'Raise sensitivity to High' })
 
       expect(screen.getAllByRole('checkbox')).toHaveLength(1)
-      expect(emails.postSpamImpact).not.toHaveBeenCalled()
+      expect(emails.postSpamImpact).toHaveBeenCalledWith(accountId, [], emailId, [highChange])
     })
 
     it('guesses the level only when it is missing, and drops one with an unknown level', async () => {
@@ -467,34 +489,43 @@ describe('SpamSuggestions component', () => {
       render(<SpamSuggestions {...props} />)
       await screen.findByText(/We finished checking your mail/)
 
-      expect(emails.postSpamImpact).toHaveBeenCalledWith(accountId, ['lottery'], emailId)
+      expect(emails.postSpamImpact).toHaveBeenCalledWith(accountId, ['lottery'], emailId, [removeChange])
       expect(screen.getByText(/If you add this phrase, future mail with it will go to Spam/)).toBeVisible()
     })
 
-    it('leaves the footnote out and makes no check when no phrase is suggested', async () => {
+    it('checks the settings alone and leaves the phrase footnote out when no phrase is suggested', async () => {
       jest.mocked(emails).postSpamSuggestions.mockResolvedValueOnce({ suggestions: [removeSender, raiseHigh] })
+      jest.mocked(emails).postSpamImpact.mockResolvedValueOnce({
+        ...impactResponse,
+        changes: [changeImpact(removeChange), changeImpact(highChange)],
+        phrases: [],
+      })
       render(<SpamSuggestions {...props} />)
 
-      await screen.findByRole('checkbox', { name: 'Raise sensitivity to High' })
+      await screen.findByText(/We finished checking your mail/)
 
       expect(screen.queryByText(/We checked subjects and message text/)).not.toBeInTheDocument()
-      expect(emails.postSpamImpact).not.toHaveBeenCalled()
+      expect(screen.getByText(/^We judged settings changes by the results we saved/)).toBeVisible()
+      expect(emails.postSpamImpact).toHaveBeenCalledWith(accountId, [], emailId, [removeChange, highChange])
     })
 
-    it('checks the phrases in suggestion order, excluding the moved email', async () => {
+    it('checks the phrases and the settings in one call, in suggestion order, excluding the moved email', async () => {
       await renderResults()
 
       expect(emails.postSpamImpact).toHaveBeenCalledTimes(1)
-      expect(emails.postSpamImpact).toHaveBeenCalledWith(accountId, ['app development', 'lottery', 'crypto'], emailId)
+      expect(emails.postSpamImpact).toHaveBeenCalledWith(accountId, ['app development', 'lottery', 'crypto'], emailId, [
+        removeChange,
+        highChange,
+      ])
     })
 
-    it('shows the checking line on each phrase row until the check resolves', async () => {
+    it('shows the checking line on each row until the check resolves', async () => {
       const response = deferred<SpamImpactResponse>()
       jest.mocked(emails).postSpamImpact.mockReturnValueOnce(response.promise)
       render(<SpamSuggestions {...props} />)
       await screen.findByRole('checkbox', { name: 'Add “lottery” to block phrases' })
 
-      expect(screen.getAllByText('Checking your mail…')).toHaveLength(3)
+      expect(screen.getAllByText('Checking your mail…')).toHaveLength(5)
       expect(screen.queryByText(/We checked subjects and message text/)).not.toBeInTheDocument()
 
       await act(async () => response.resolve(impactResponse))
@@ -606,7 +637,10 @@ describe('SpamSuggestions component', () => {
       render(<SpamSuggestions {...props} />)
       await screen.findByText(/1 suggested phrase matches emails in your Inbox/)
 
-      expect(emails.postSpamImpact).toHaveBeenCalledWith(accountId, ['crypto', 'lottery', 'app development'], emailId)
+      expect(emails.postSpamImpact).toHaveBeenCalledWith(accountId, ['crypto', 'lottery', 'app development'], emailId, [
+        highChange,
+        removeChange,
+      ])
       expect(rowsIn('Targeted')).toEqual([
         'Remove @pitch.example from trusted senders',
         'Add “app development” to block phrases',
@@ -639,7 +673,10 @@ describe('SpamSuggestions component', () => {
       render(<SpamSuggestions {...props} />)
       await screen.findByText(/1 suggested phrase matches emails in your Inbox/)
 
-      expect(emails.postSpamImpact).toHaveBeenCalledWith(accountId, ['lottery', 'app development'], emailId)
+      expect(emails.postSpamImpact).toHaveBeenCalledWith(accountId, ['lottery', 'app development'], emailId, [
+        removeChange,
+        highChange,
+      ])
       expect(screen.getByRole('checkbox', { name: 'Add “lottery” to block phrases' })).toHaveAccessibleDescription(
         /Matches 2 of 100 Inbox emails/,
       )
@@ -676,6 +713,7 @@ describe('SpamSuggestions component', () => {
         accountId,
         ['app development', 'lottery', 'crypto'],
         'other',
+        [removeChange, highChange],
       )
       expect(screen.queryByText(/Matches 2 of 100 Inbox emails/)).not.toBeInTheDocument()
       expect(screen.queryByText(/We checked subjects and message text/)).not.toBeInTheDocument()
@@ -691,7 +729,7 @@ describe('SpamSuggestions component', () => {
       render(<SpamSuggestions {...props} />)
       await screen.findByText(/We finished checking your mail/)
 
-      expect(emails.postSpamImpact).toHaveBeenCalledWith(accountId, ['lottery'], emailId)
+      expect(emails.postSpamImpact).toHaveBeenCalledWith(accountId, ['lottery'], emailId, [highChange])
     })
 
     it.each([
@@ -705,12 +743,13 @@ describe('SpamSuggestions component', () => {
         'a response with the wrong number of phrases',
         () => jest.mocked(emails).postSpamImpact.mockResolvedValueOnce(spamImpactIncomplete),
       ],
-    ])('shows the failure line on each phrase row for %s', async (_name, arrange) => {
+    ])('shows the failure line on each row for %s', async (_name, arrange) => {
       arrange()
       render(<SpamSuggestions {...props} />)
       await screen.findByText(/We couldn't check your mail/)
 
       expect(screen.getAllByText("We couldn't check this phrase against your mail.")).toHaveLength(3)
+      expect(screen.getAllByText("We couldn't check this change against your mail.")).toHaveLength(2)
       expect(screen.queryByText(/We checked subjects and message text/)).not.toBeInTheDocument()
       expect(dialogStatus()).toHaveTextContent("We couldn't check your mail.")
     })
@@ -729,7 +768,7 @@ describe('SpamSuggestions component', () => {
       await screen.findByRole('checkbox', { name: 'Add “lottery” to block phrases' })
 
       expect(screen.queryByText(/Matches 2 of 100 Inbox emails/)).not.toBeInTheDocument()
-      expect(screen.getAllByText('Checking your mail…')).toHaveLength(3)
+      expect(screen.getAllByText('Checking your mail…')).toHaveLength(5)
     })
 
     it('ignores a check failure that arrives after closing', async () => {
@@ -772,12 +811,15 @@ describe('SpamSuggestions component', () => {
     it('gives no extra warning for Medium', async () => {
       jest.mocked(emails).postSpamSuggestions.mockResolvedValueOnce({
         suggestions: [
+          lottery,
           { id: 'm', kind: 'raiseSensitivity', level: 'broader', reason: 'Some spam gets through.', value: 'medium' },
         ],
       })
+      jest.mocked(emails).postSpamImpact.mockResolvedValueOnce({ ...impactResponse, phrases: [noImpact] })
       render(<SpamSuggestions {...props} />)
+      await screen.findByText(/We finished checking your mail/)
 
-      expect(await screen.findByRole('checkbox', { name: 'Raise sensitivity to Medium' })).toHaveAccessibleDescription(
+      expect(screen.getByRole('checkbox', { name: 'Raise sensitivity to Medium' })).toHaveAccessibleDescription(
         'Some spam gets through. Applies to new mail only',
       )
     })
@@ -919,14 +961,14 @@ describe('SpamSuggestions component', () => {
       expect(screen.getByRole('button', { name: 'Apply 1 change' })).toBeInTheDocument()
     })
 
-    it('does not say "anyway" for a sender change while the check runs', async () => {
+    it('says "anyway" for a sender change while the check runs', async () => {
       jest.mocked(emails).postSpamImpact.mockReturnValueOnce(new Promise(() => undefined))
       jest.mocked(emails).postSpamSuggestions.mockResolvedValueOnce({ suggestions: unpicked })
       render(<SpamSuggestions {...props} />)
       await screen.findByRole('checkbox', { name: 'Add “lottery” to block phrases' })
       await pick('Remove @pitch.example from trusted senders')
 
-      expect(screen.getByRole('button', { name: 'Apply 1 change' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Apply 1 change anyway' })).toBeInTheDocument()
     })
   })
 
@@ -1130,6 +1172,368 @@ describe('SpamSuggestions component', () => {
 
       expect(screen.getByRole('alert')).toBeEmptyDOMElement()
       expect(onApplied).toHaveBeenCalledWith(1)
+    })
+  })
+
+  describe('settings changes', () => {
+    const high = (): HTMLElement => screen.getByRole('checkbox', { name: 'Raise sensitivity to High' })
+    const medium: SpamSuggestion = { ...raiseHigh, id: 'm', level: 'broader', reason: 'Medium.', value: 'medium' }
+    const suspiciousName = 'Turn on “Send suspicious senders to Spam”'
+
+    // Renders these suggestions, with one phrase answer and one change answer each, and waits for the check.
+    const renderChecked = async (
+      rows: SpamSuggestion[],
+      changes: SpamChangeImpact[],
+      phrases: SpamPhraseImpact[] = [],
+    ): Promise<void> => {
+      jest.mocked(emails).postSpamSuggestions.mockResolvedValueOnce({ suggestions: rows })
+      jest.mocked(emails).postSpamImpact.mockResolvedValueOnce({ ...impactResponse, changes, phrases })
+      render(<SpamSuggestions {...props} />)
+      await screen.findAllByRole('checkbox')
+      await waitFor(() => expect(screen.queryByText('Checking your mail…')).not.toBeInTheDocument())
+    }
+
+    it('shows the count and examples on the row, but describes the checkbox with the count only', async () => {
+      await renderChecked([raiseHigh], [changeImpact(highChange, { checked: 60, inbox: inboxHit, unknown: 40 })])
+
+      expect(high()).toHaveAccessibleDescription(
+        "More spam is slipping by. Would have sent 2 of 60 Inbox emails to Spam: We can't tell for 40 Inbox emails. They may have arrived before we kept filter results.",
+      )
+      expect(within(high().closest('label') as HTMLElement).getByText('Lunch on Friday')).toBeVisible()
+      expect(screen.queryByText(/High may catch real mail/)).not.toBeInTheDocument()
+    })
+
+    it("keeps each change's answer on its row when phrases and groups come between them", async () => {
+      await renderChecked(
+        [raiseHigh, lottery, removeSender],
+        [changeImpact(highChange, { inbox: inboxHit }), changeImpact(removeChange)],
+        [noImpact],
+      )
+
+      expect(high()).toHaveAccessibleDescription(/Would have sent 2 of 100 Inbox emails to Spam:/)
+      expect(
+        screen.getByRole('checkbox', { name: 'Remove @pitch.example from trusted senders' }),
+      ).toHaveAccessibleDescription(/Would have sent none of 100 Inbox emails to Spam/)
+    })
+
+    it('unticks a setting we picked once the check finds it would catch Inbox mail', async () => {
+      await renderChecked(
+        [medium, removeSender],
+        [changeImpact({ kind: 'raiseSensitivity', value: 'medium' }, { inbox: inboxHit }), changeImpact(removeChange)],
+      )
+
+      expect(screen.getByRole('checkbox', { name: 'Raise sensitivity to Medium' })).not.toBeChecked()
+      expect(screen.getByRole('checkbox', { name: 'Remove @pitch.example from trusted senders' })).toBeChecked()
+      expect(screen.getByRole('button', { name: 'Apply 1 change' })).toBeInTheDocument()
+      expect(dialogStatus()).toHaveTextContent(
+        '2 suggested changes, 1 picked for you. 1 suggested settings change would have sent Inbox emails to Spam.',
+      )
+    })
+
+    it('leaves a picked setting alone, with a warning, when the person changed the picks first', async () => {
+      const response = deferred<SpamImpactResponse>()
+      jest.mocked(emails).postSpamSuggestions.mockResolvedValueOnce({ suggestions: [medium, removeSender] })
+      jest.mocked(emails).postSpamImpact.mockReturnValueOnce(response.promise)
+      render(<SpamSuggestions {...props} />)
+      await screen.findByRole('checkbox', { name: 'Raise sensitivity to Medium' })
+      await pick('Remove @pitch.example from trusted senders')
+
+      await act(async () =>
+        response.resolve({
+          ...impactResponse,
+          changes: [
+            changeImpact({ kind: 'raiseSensitivity', value: 'medium' }, { inbox: inboxHit }),
+            changeImpact(removeChange),
+          ],
+          phrases: [],
+        }),
+      )
+
+      expect(screen.getByRole('checkbox', { name: 'Raise sensitivity to Medium' })).toBeChecked()
+      expect(screen.getByRole('note')).toHaveTextContent(
+        'A picked settings change would have sent emails in your Inbox to Spam. Those emails stay put, but new mail like them will go to Spam.',
+      )
+      expect(screen.getByRole('button', { name: 'Apply 1 change anyway' })).toBeInTheDocument()
+    })
+
+    it('warns about several settings, and about settings beside phrases', async () => {
+      await renderChecked(
+        [crypto, blockSuspicious, raiseHigh],
+        [
+          changeImpact({ kind: 'blockSuspiciousSenders', value: 'on' }, { inbox: inboxHit }),
+          changeImpact(highChange, { inbox: inboxHit }),
+        ],
+        [phraseImpact('crypto', { inbox: inboxHit })],
+      )
+      await pick(suspiciousName)
+      await pick('Raise sensitivity to High')
+      expect(screen.getByRole('note')).toHaveTextContent(
+        'Picked settings changes would have sent emails in your Inbox to Spam. Those emails stay put, but new mail like them will go to Spam.',
+      )
+
+      await pick('Add “crypto” to block phrases')
+
+      expect(screen.getByRole('note')).toHaveTextContent(
+        'Some of your picks would catch mail like emails in your Inbox. Those emails stay put, but new mail like them will go to Spam, unless it comes from a trusted sender.',
+      )
+      expect(dialogStatus()).toHaveTextContent(
+        '1 suggested phrase matches emails in your Inbox. 2 suggested settings changes would have sent Inbox emails to Spam.',
+      )
+    })
+
+    it('never reads unknown mail as none, and asks for "anyway"', async () => {
+      await renderChecked([removeSender], [changeImpact(removeChange, { checked: 0, unknown: 100 })])
+
+      const row = screen.getByRole('checkbox', { name: 'Remove @pitch.example from trusted senders' })
+      expect(row).toBeChecked()
+      expect(row).toHaveAccessibleDescription(
+        "This sender sent the spam. We can't tell for 100 Inbox emails. They may have arrived before we kept filter results.",
+      )
+      expect(screen.getByRole('button', { name: 'Apply 1 change anyway' })).toBeInTheDocument()
+      expect(screen.queryByRole('note')).not.toBeInTheDocument()
+      expect(screen.queryByText(/^We judged settings changes/)).not.toBeInTheDocument()
+      expect(dialogStatus()).toHaveTextContent("We can't tell what settings changes would do to some Inbox emails.")
+      expect(dialogStatus()).not.toHaveTextContent('We finished checking your mail.')
+    })
+
+    it('keeps the picks and asks for "anyway" when a settings-only check fails', async () => {
+      jest.mocked(emails).postSpamSuggestions.mockResolvedValueOnce({ suggestions: [removeSender] })
+      jest.mocked(emails).postSpamImpact.mockRejectedValueOnce(httpError(400))
+      render(<SpamSuggestions {...props} />)
+      await screen.findByText(/We couldn't check your mail/)
+
+      const row = screen.getByRole('checkbox', { name: 'Remove @pitch.example from trusted senders' })
+      expect(row).toBeChecked()
+      expect(row).toHaveAccessibleDescription(
+        "This sender sent the spam. We couldn't check this change against your mail.",
+      )
+      expect(screen.getByRole('button', { name: 'Apply 1 change anyway' })).toBeInTheDocument()
+    })
+
+    it('does not claim a finished check when the API answers a settings-only check without changes', async () => {
+      jest.mocked(emails).postSpamSuggestions.mockResolvedValueOnce({ suggestions: [removeSender] })
+      jest.mocked(emails).postSpamImpact.mockResolvedValueOnce({ ...impactResponse, phrases: [] })
+      render(<SpamSuggestions {...props} />)
+      await screen.findByText('Applies to new mail only')
+
+      expect(dialogStatus()).toHaveTextContent(/^1 suggested change, 1 picked for you\.$/)
+      expect(screen.queryByText(/We checked subjects|We judged settings/)).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Apply 1 change' })).toBeInTheDocument()
+    })
+
+    it('keeps addresses and subjects out of the console when the answer is malformed', async () => {
+      jest.mocked(emails).postSpamImpact.mockResolvedValueOnce({
+        ...impactResponse,
+        changes: [changeImpact(highChange, { inbox: inboxHit })],
+      })
+      render(<SpamSuggestions {...props} />)
+      await screen.findByText(/We couldn't check your mail/)
+
+      const logged = JSON.stringify(jest.mocked(console.error).mock.calls)
+      expect(logged).toContain('Malformed spam impact response')
+      expect(logged).not.toMatch(/Lunch on Friday|friend@domain\.com/)
+    })
+
+    it('offers the suspicious senders setting without picking it, and saves it when it is the only pick', async () => {
+      await renderChecked([blockSuspicious], [changeImpact({ kind: 'blockSuspiciousSenders', value: 'on' })])
+      expect(rowsIn('Targeted')).toEqual([suspiciousName])
+      expect(screen.getByRole('checkbox', { name: suspiciousName })).not.toBeChecked()
+
+      await pick(suspiciousName)
+      await userEvent.click(screen.getByRole('button', { name: 'Apply 1 change' }))
+
+      expect(emails.putAccount).toHaveBeenCalledWith(accountId, {
+        ...spamAccount,
+        spamFilter: { ...spamAccount.spamFilter, blockSuspiciousSenders: true },
+      })
+      expect(onApplied).toHaveBeenCalledWith(1)
+    })
+
+    it('saves nothing when the suspicious senders setting is already on', async () => {
+      jest.mocked(emails).getAccount.mockResolvedValueOnce({
+        ...spamAccount,
+        spamFilter: { blockPhrases: [], blockSuspiciousSenders: true, sensitivity: 'medium', trustedSenders: [] },
+      })
+      await renderChecked([blockSuspicious], [changeImpact({ kind: 'blockSuspiciousSenders', value: 'on' })])
+      await pick(suspiciousName)
+      await userEvent.click(screen.getByRole('button', { name: 'Apply 1 change' }))
+
+      expect(emails.putAccount).not.toHaveBeenCalled()
+      expect(onApplied).toHaveBeenCalledWith(0)
+    })
+  })
+
+  describe('explanation', () => {
+    const explained = (overrides: Partial<SpamExplanation> = {}): SpamExplanation => ({
+      outcome: 'belowThreshold',
+      sensitivity: 'medium',
+      signals: ['display-name-mismatch', 'dmarc-fail'],
+      ...overrides,
+    })
+    const heading = 'Why it got through'
+
+    // The live region that holds the explanation.
+    const explanationRegion = async (): Promise<HTMLElement> =>
+      (await screen.findByRole('heading', { name: heading })).closest('[role="status"]') as HTMLElement
+
+    const renderExplained = (explanation: unknown, rows: SpamSuggestion[] = []): void => {
+      jest.mocked(emails).postSpamSuggestions.mockResolvedValueOnce({
+        explanation,
+        suggestions: rows,
+      } as SpamSuggestionsResponse)
+      render(<SpamSuggestions {...props} />)
+    }
+
+    const signs = (region: HTMLElement): (string | null)[] =>
+      within(region)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent)
+
+    it('says what looked suspicious and that it was not enough at the current setting', async () => {
+      renderExplained(explained(), suggestions)
+      const region = await explanationRegion()
+
+      expect(region).toHaveTextContent(
+        'This email looked suspicious, but not enough to go to Spam at Medium sensitivity.',
+      )
+      expect(signs(region)).toEqual([
+        "Replies go to an address that doesn't match the sender's name.",
+        "We couldn't confirm it came from the address it shows.",
+      ])
+    })
+
+    it('fills a status region that was there from the start, and leaves it unchanged when the check finishes', async () => {
+      const response = deferred<SpamSuggestionsResponse>()
+      const check = deferred<SpamImpactResponse>()
+      jest.mocked(emails).postSpamSuggestions.mockReturnValueOnce(response.promise)
+      jest.mocked(emails).postSpamImpact.mockReturnValueOnce(check.promise)
+      render(<SpamSuggestions {...props} />)
+      const regions = screen.getAllByRole('status')
+
+      await act(async () => response.resolve({ explanation: explained(), suggestions }))
+      const region = await explanationRegion()
+      const announced = region.innerHTML
+      expect(regions).toContain(region)
+      expect(region).not.toBe(dialogStatus())
+
+      await act(async () => check.resolve(impactResponse))
+
+      expect(dialogStatus()).toHaveTextContent('2 suggested phrases match emails in your Inbox.')
+      expect(region.innerHTML).toBe(announced)
+    })
+
+    it('has words for every sign the inbound service reports', async () => {
+      const signals = [
+        'zero-width-domain',
+        'merge-tag',
+        'reply-opt-out',
+        'whatsapp',
+        'display-name-mismatch',
+        'fake-reply',
+        'self-addressed',
+        'spf-fail',
+        'dkim-fail',
+        'dmarc-fail',
+        'ses-gray',
+        'pitch-vocab',
+        'ses-fail',
+      ]
+      renderExplained(explained({ signals }))
+      const region = await explanationRegion()
+
+      expect(new Set(signs(region)).size).toBe(signals.length)
+      expect(region).not.toHaveTextContent(/dmarc|dkim|spf|score/i)
+    })
+
+    it('skips a sign it has no words for', async () => {
+      renderExplained(explained({ signals: ['brand-new-sign', 'whatsapp', 'constructor'] }))
+
+      expect(signs(await explanationRegion())).toEqual(['It gives a WhatsApp contact or asks you to use WhatsApp.'])
+    })
+
+    it('does not say nothing looked suspicious when it only lacks the words', async () => {
+      renderExplained(explained({ signals: ['brand-new-sign'] }))
+      const region = await explanationRegion()
+
+      expect(region).toHaveTextContent(
+        /This email looked suspicious, but not enough to go to Spam at Medium sensitivity\.$/,
+      )
+      expect(within(region).queryByRole('list')).not.toBeInTheDocument()
+    })
+
+    it('says nothing looked suspicious when there were no signs', async () => {
+      renderExplained(explained({ signals: [] }))
+
+      expect(await explanationRegion()).toHaveTextContent(
+        /Nothing about this email looked suspicious to your spam filter\.$/,
+      )
+    })
+
+    it('says other changes need the sender removed from trusted senders', async () => {
+      renderExplained(explained({ outcome: 'trusted' }), [removeSender, lottery])
+
+      expect(await explanationRegion()).toHaveTextContent(
+        'You trust this sender, so your spam filter let the email through. The other changes here will catch mail like it only if you also remove the sender from trusted senders.',
+      )
+    })
+
+    it('mentions no other changes when removing the sender is the only one', async () => {
+      renderExplained(explained({ outcome: 'trusted', signals: [] }), [removeSender])
+
+      expect(await explanationRegion()).toHaveTextContent(
+        /You trust this sender, so your spam filter let the email through\. Nothing about the email looked suspicious\.$/,
+      )
+    })
+
+    it.each(['belowThreshold', 'trusted'] as const)(
+      'says there is no good change, with the reason, for %s',
+      async (outcome) => {
+        renderExplained(explained({ outcome }))
+        const region = await explanationRegion()
+
+        expect(dialogStatus()).toHaveTextContent(
+          `We didn't find a good rule change for “${emailSubject}”.It's still in Spam, and you can change your spam filter anytime in Settings.`,
+        )
+        expect(signs(region)).toHaveLength(2)
+        expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+        expect(emails.postSpamImpact).not.toHaveBeenCalled()
+      },
+    )
+
+    it('says no change is needed when the current settings already catch it', async () => {
+      renderExplained(explained({ outcome: 'caughtNow' }))
+
+      expect(await explanationRegion()).toHaveTextContent(
+        'With your current settings, mail like this already goes to Spam.',
+      )
+      expect(dialogStatus()).toHaveTextContent(`You don't need a rule change for “${emailSubject}”.`)
+    })
+
+    it.each([
+      ['missing', undefined],
+      ['null', null],
+      ['text', 'belowThreshold'],
+      ['of an unknown outcome', explained({ outcome: 'mystery' as SpamExplanation['outcome'] })],
+      ['of an unknown sensitivity', explained({ sensitivity: 'toString' as SpamExplanation['sensitivity'] })],
+      ['without signals', { outcome: 'belowThreshold', sensitivity: 'medium' }],
+      ['with a sign that is not text', explained({ signals: [7] as unknown as string[] })],
+    ])("shows today's message and no explanation when it is %s", async (_name, explanation) => {
+      renderExplained(explanation)
+
+      expect(await screen.findByText(/^We don't have any suggestions for/)).toBeVisible()
+      expect(screen.queryByRole('heading', { name: heading })).not.toBeInTheDocument()
+    })
+
+    it('forgets the explanation when closed', async () => {
+      jest.mocked(emails).postSpamSuggestions.mockResolvedValueOnce({ explanation: explained(), suggestions })
+      const { rerender } = render(<SpamSuggestions {...props} />)
+      await explanationRegion()
+      rerender(<SpamSuggestions {...props} open={false} />)
+
+      rerender(<SpamSuggestions {...props} />)
+      await screen.findByRole('checkbox', { name: 'Add “lottery” to block phrases' })
+
+      expect(screen.queryByRole('heading', { name: heading })).not.toBeInTheDocument()
     })
   })
 

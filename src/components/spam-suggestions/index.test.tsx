@@ -1485,7 +1485,15 @@ describe('SpamSuggestions component', () => {
       renderExplained(explained({ outcome: 'trusted' }), [removeSender, lottery])
 
       expect(await explanationRegion()).toHaveTextContent(
-        'You trust this sender, so your spam filter lets their mail through when we can verify it. Any other change here will catch mail like it only if you also remove every trusted entry for this sender.',
+        'You trust this sender, and we verified the server that sent this email, so your spam filter let it through. Any other change here will catch mail like it only if you also remove every trusted entry for this sender.',
+      )
+    })
+
+    it('says removing a trusted sender is not enough when a raise is offered too', async () => {
+      renderExplained(explained({ outcome: 'trusted' }), [removeSender, raiseHigh])
+
+      expect(await explanationRegion()).toHaveTextContent(
+        "Removing the sender alone won't catch mail like it at Medium sensitivity.",
       )
     })
 

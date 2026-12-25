@@ -576,6 +576,7 @@ const SpamSuggestions = ({
             explanation={explanation}
             hasSuggestions={suggestions.length > 0}
             needsRemoval={suggestions.some(({ kind }) => kind !== 'removeTrustedSender')}
+            offersRaise={suggestions.some(({ kind }) => kind === 'raiseSensitivity')}
           />
         )}
       </div>

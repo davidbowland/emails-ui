@@ -44,17 +44,23 @@ const caughtNowSentence = (signals: string[]): string =>
 
 const reasonSentence = (
   { outcome, sensitivity, signals }: SpamExplanation,
-  { hasSuggestions, needsRemoval }: Pick<ExplanationProps, 'hasSuggestions' | 'needsRemoval'>,
+  { hasSuggestions, needsRemoval, offersRaise }: Omit<ExplanationProps, 'explanation'>,
 ): string => {
   const nothingSuspicious = signals.length === 0
   switch (outcome) {
     case 'trusted':
       return [
-        'You trust this sender, so your spam filter lets their mail through when we can verify it.',
+        // Mail can pass on its server's check alone, so with that sign, "verify it" would contradict the list below.
+        signals.includes('dmarc-fail')
+          ? 'You trust this sender, and we verified the server that sent this email, so your spam filter let it through.'
+          : 'You trust this sender, so your spam filter lets their mail through when we can verify it.',
         ...(needsRemoval
           ? [
               'Any other change here will catch mail like it only if you also remove every trusted entry for this sender.',
             ]
+          : []),
+        ...(offersRaise
+          ? [`Removing the sender alone won't catch mail like it at ${SENSITIVITY_LABELS[sensitivity]} sensitivity.`]
           : []),
         ...(nothingSuspicious ? ['Nothing about the email looked suspicious.'] : []),
       ].join(' ')
@@ -75,9 +81,12 @@ export interface ExplanationProps {
   hasSuggestions: boolean
   // Whether the dialog offers changes that do nothing while the sender is trusted.
   needsRemoval: boolean
+  // Whether the dialog offers to raise sensitivity. For a trusted sender the API does so only when removing them would not
+  // be enough.
+  offersRaise: boolean
 }
 
-const Explanation = ({ explanation, hasSuggestions, needsRemoval }: ExplanationProps): React.ReactNode => {
+const Explanation = ({ explanation, ...offered }: ExplanationProps): React.ReactNode => {
   // Signs we have no words for are left out.
   const signs = explanation.signals.flatMap((signal) => SIGNS.get(signal) ?? [])
   return (
@@ -86,7 +95,7 @@ const Explanation = ({ explanation, hasSuggestions, needsRemoval }: ExplanationP
         Why it got through
       </SectionHeading>
       <p className="mt-0.5" style={{ color: 'var(--text-paper)' }}>
-        {reasonSentence(explanation, { hasSuggestions, needsRemoval })}
+        {reasonSentence(explanation, offered)}
       </p>
       {signs.length > 0 && (
         <>

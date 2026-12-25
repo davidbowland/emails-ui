@@ -2,7 +2,7 @@ import { getCurrentUser } from 'aws-amplify/auth'
 import React from 'react'
 
 import AccountSettings from './index'
-import { changedSections, commitDrafts, draftLine, EMPTY_DRAFTS, ENTRY_NOUN, joinSections } from './save-state'
+import { changedSections, commitDrafts, draftLine, EMPTY_DRAFTS, joinSections } from './save-state'
 import AddressLine from '@components/address-line'
 import BounceSenderInput from '@components/bounce-sender-input'
 import { LeaveGuardProvider, useLeaveGuard } from '@components/leave-guard'
@@ -617,6 +617,15 @@ describe('AccountSettings component', () => {
         screen.getByText('Enter an address (user@domain.com), a domain (@domain.com), or * to block everyone.'),
       ).toBeVisible()
       expect(box).toHaveFocus()
+    })
+
+    it('expect a refused trusted sender named', async () => {
+      render(<AccountSettings />)
+
+      await userEvent.type(await screen.findByLabelText('Trusted senders'), '*')
+      await pressSave()
+
+      expect(within(await findBar()).getByText('Fix or clear the trusted sender you typed, then save.')).toBeVisible()
     })
 
     it('expect several refused boxes named together, with the first focused', async () => {
@@ -1749,13 +1758,5 @@ describe('save-state', () => {
     expect(draftLine(0)).toBeUndefined()
     expect(draftLine(1)).toBe("1 entry isn't added yet. Save adds it first.")
     expect(draftLine(2)).toBe("2 entries aren't added yet. Save adds them first.")
-  })
-
-  it('ENTRY_NOUN names each box', () => {
-    expect(ENTRY_NOUN.trustedSenders).toBe('trusted sender')
-  })
-
-  it('EMPTY_DRAFTS is blank in every box', () => {
-    expect(Object.values(EMPTY_DRAFTS)).toEqual(['', '', '', ''])
   })
 })

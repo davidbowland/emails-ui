@@ -310,7 +310,7 @@ const applyCounted = (base: SpamFilter, picks: SpamSuggestion[]): { changed: num
   )
 
 // The line for a settings row when the API's answer has no `changes`: it is older than that check.
-const ImpactLine = ({ id, suggestion }: { id: string; suggestion: SpamSuggestion }): React.ReactNode =>
+const UncheckedChangeLine = ({ id, suggestion }: { id: string; suggestion: SpamSuggestion }): React.ReactNode =>
   suggestion.kind === 'raiseSensitivity' && suggestion.value === 'high' ? (
     <span className="mt-1.5 flex items-start gap-1.5 text-xs" id={id} style={{ color: 'var(--text-paper)' }}>
       <TriangleAlertIcon className="mt-px flex-shrink-0" size={12} style={{ color: 'var(--accent)' }} />
@@ -442,7 +442,7 @@ const SpamSuggestions = ({
           describedBy: changeSummaryIds(id, changeImpact, removals),
           line: <ChangeImpact id={id} impact={changeImpact} removals={removals} />,
         }
-      : { describedBy: id, line: <ImpactLine id={id} suggestion={suggestion} /> }
+      : { describedBy: id, line: <UncheckedChangeLine id={id} suggestion={suggestion} /> }
   }
 
   const defaultPickCount = selection.defaults.size

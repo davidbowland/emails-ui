@@ -82,7 +82,7 @@ describe('SpamSuggestions component', () => {
     reason: 'This email shows both signs.',
     value: 'on',
   }
-  // What the check is sent for the two settings rows above.
+  // What the check is sent for the removeSender and raiseHigh rows.
   const removeChange: SpamSettingChange = { kind: 'removeTrustedSender', value: '@pitch.example' }
   const highChange: SpamSettingChange = { kind: 'raiseSensitivity', value: 'high' }
 
@@ -1555,7 +1555,7 @@ describe('SpamSuggestions component', () => {
       ['of an unknown sensitivity', explained({ sensitivity: 'toString' as SpamExplanation['sensitivity'] })],
       ['without signals', { outcome: 'belowThreshold', sensitivity: 'medium' }],
       ['with a sign that is not text', explained({ signals: [7] as unknown as string[] })],
-    ])("shows today's message and no explanation when it is %s", async (_name, explanation) => {
+    ])('shows the plain no-suggestions message and no explanation when it is %s', async (_name, explanation) => {
       renderExplained(explanation)
 
       expect(await screen.findByText(/^We don't have any suggestions for/)).toBeVisible()

@@ -385,6 +385,26 @@ describe('Emails service', () => {
         })
       })
 
+      it('should post the settings changes with the phrases', async () => {
+        mockFetch.mockResolvedValueOnce(mockResponse(spamImpactResponse))
+        const changes = [{ kind: 'raiseSensitivity' as const, value: 'high' }]
+
+        await postSpamImpact(accountId, [], emailId, changes)
+
+        expect(JSON.parse(mockFetch.mock.calls[0][1].body)).toEqual({ changes, excludeEmailId: emailId, phrases: [] })
+      })
+
+      it('should omit changes when there are none', async () => {
+        mockFetch.mockResolvedValueOnce(mockResponse(spamImpactResponse))
+
+        await postSpamImpact(accountId, ['free lunch'], emailId, [])
+
+        expect(JSON.parse(mockFetch.mock.calls[0][1].body)).toEqual({
+          excludeEmailId: emailId,
+          phrases: ['free lunch'],
+        })
+      })
+
       it.each([400, 403, 429, 503])('should reject with status %s', async (status) => {
         mockFetch.mockResolvedValueOnce(mockResponse({ message: 'Failed' }, false, status))
 

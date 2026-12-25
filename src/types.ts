@@ -35,6 +35,8 @@ export type SpamSensitivity = 'low' | 'medium' | 'high'
 
 export interface SpamFilter {
   blockPhrases: string[]
+  // Absent means off. Turning it off sends an explicit false, because the API keeps the saved value when it is missing.
+  blockSuspiciousSenders?: boolean
   sensitivity: SpamSensitivity
   trustedSenders: string[]
 }
@@ -171,7 +173,8 @@ export interface SignedUrl {
 
 // Only changes that make the filter stricter. The API drops any other kind before it reaches
 // the UI. For raiseSensitivity, `value` is the new SpamSensitivity.
-export type SpamSuggestionKind = 'addBlockPhrase' | 'removeTrustedSender' | 'raiseSensitivity'
+export type SpamSuggestionKind =
+  'addBlockPhrase' | 'blockSuspiciousSenders' | 'removeTrustedSender' | 'raiseSensitivity'
 
 // How much mail a suggestion would catch, from least to most. The API sorts by it; the UI groups by
 // it and picks targeted and broader suggestions for the user.
@@ -185,7 +188,20 @@ export interface SpamSuggestion {
   value: string
 }
 
+export type SpamExplanationOutcome = 'belowThreshold' | 'trusted' | 'caughtNow'
+
+// Why the filter let an email through, from the result recorded when it arrived. The API sends facts; the UI words them.
+export interface SpamExplanation {
+  outcome: SpamExplanationOutcome
+  // The account's current setting.
+  sensitivity: SpamSensitivity
+  // Ids of the signs that fired. The UI skips any it doesn't know.
+  signals: string[]
+}
+
 export interface SpamSuggestionsResponse {
+  // Missing for an email that arrived before results were recorded, and from an older API.
+  explanation?: SpamExplanation
   suggestions: SpamSuggestion[]
 }
 
@@ -208,12 +224,28 @@ export interface SpamPhraseImpact {
   spam: SpamFolderImpact
 }
 
+// A suggested change to a setting, rather than a new block phrase.
+export interface SpamSettingChange {
+  kind: Exclude<SpamSuggestionKind, 'addBlockPhrase'>
+  value: string
+}
+
+export interface SpamChangeImpact extends SpamSettingChange {
+  // Inbox emails with an answer.
+  checked: number
+  inbox: SpamFolderImpact
+  // Inbox emails with no answer, most often because they arrived before results were recorded.
+  unknown: number
+}
+
 export interface SpamCheckedCount {
   checked: number
   total: number
 }
 
 export interface SpamImpactResponse {
+  // One per change sent, in order. Missing when none was sent, and from an older API.
+  changes?: SpamChangeImpact[]
   checked: { inbox: SpamCheckedCount; spam: SpamCheckedCount }
   inboxIncomplete: boolean
   phrases: SpamPhraseImpact[]

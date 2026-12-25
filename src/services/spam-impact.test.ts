@@ -188,6 +188,15 @@ describe('spam-impact', () => {
       expect(applySuggestions(spamFilter, [suggestion('raiseSensitivity', value)]).sensitivity).toEqual('medium')
     })
 
+    it.each([undefined, false, true])('should turn on blocking suspicious senders when it was %s', (saved) => {
+      const before = { ...spamFilter, blockSuspiciousSenders: saved }
+
+      expect(applySuggestions(before, [suggestion('blockSuspiciousSenders', 'on')])).toEqual({
+        ...spamFilter,
+        blockSuspiciousSenders: true,
+      })
+    })
+
     it('should ignore an unknown kind', () => {
       const unknown = { ...suggestion('addBlockPhrase', 'x'), kind: 'addTrustedSender' } as unknown as SpamSuggestion
 

@@ -13,6 +13,7 @@ import {
   PostSignedUrl,
   SignedUrl,
   SpamImpactResponse,
+  SpamSettingChange,
   SpamSuggestionsResponse,
 } from '@types'
 
@@ -150,8 +151,10 @@ export const postSpamImpact = (
   accountId: string,
   phrases: string[],
   excludeEmailId?: string,
+  changes: SpamSettingChange[] = [],
 ): Promise<SpamImpactResponse> =>
   request<SpamImpactResponse>('POST', `/accounts/${encodeURIComponent(accountId)}/spam-impact`, {
+    ...(changes.length === 0 ? {} : { changes }),
     ...(excludeEmailId === undefined ? {} : { excludeEmailId }),
     phrases,
   })

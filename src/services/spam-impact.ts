@@ -91,6 +91,8 @@ const applySuggestion = (spamFilter: SpamFilter, suggestion: SpamSuggestion): Sp
       return spamFilter.blockPhrases.some((phrase) => toWords(phrase).join(' ') === toWords(suggestion.value).join(' '))
         ? spamFilter
         : { ...spamFilter, blockPhrases: [...spamFilter.blockPhrases, suggestion.value] }
+    case 'blockSuspiciousSenders':
+      return { ...spamFilter, blockSuspiciousSenders: true }
     case 'removeTrustedSender':
       return {
         ...spamFilter,
@@ -108,6 +110,10 @@ const applySuggestion = (spamFilter: SpamFilter, suggestion: SpamSuggestion): Sp
       return spamFilter
   }
 }
+
+// The setting is optional: an account that never set it has it off.
+export const sameBlockSuspiciousSenders = (a: SpamFilter, b: SpamFilter): boolean =>
+  (a.blockSuspiciousSenders ?? false) === (b.blockSuspiciousSenders ?? false)
 
 // The filter with the picked suggestions applied in order. The input is never changed.
 export const applySuggestions = (spamFilter: SpamFilter, picked: SpamSuggestion[]): SpamFilter =>

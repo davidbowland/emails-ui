@@ -246,15 +246,15 @@ describe('ChangeImpact', () => {
     ...impact,
   })
   // The text a control described by the summary ids would read.
-  const summary = (impact: SpamChangeImpact): string =>
-    changeSummaryIds('change', impact)
+  const summary = (impact: SpamChangeImpact, removals = 0): string =>
+    changeSummaryIds('change', impact, removals)
       .split(' ')
       .map((id) => document.getElementById(id)?.textContent)
       .join(' ')
 
   it('shows how many Inbox emails it would have sent to Spam, with examples', () => {
     const impact = change({ inbox: { ...matching.inbox, count: 3 } })
-    render(<ChangeImpact id="change" impact={impact} />)
+    render(<ChangeImpact id="change" impact={impact} removals={0} />)
 
     expect(screen.getByText('Would have sent 3 of 60 Inbox emails to Spam:')).toBeVisible()
     expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual([
@@ -267,7 +267,7 @@ describe('ChangeImpact', () => {
 
   it('leaves the email list out of the summary', () => {
     const impact = change({ inbox: matching.inbox, unknown: 40 })
-    render(<ChangeImpact id="change" impact={impact} />)
+    render(<ChangeImpact id="change" impact={impact} removals={0} />)
 
     expect(summary(impact)).toBe(
       "Would have sent 2 of 60 Inbox emails to Spam: We can't tell for 40 Inbox emails. They may have arrived before we kept filter results.",
@@ -279,7 +279,7 @@ describe('ChangeImpact', () => {
     [1, "Wouldn't have sent the 1 Inbox email we checked to Spam"],
   ])('says so when it would have sent none of %s', (count, text) => {
     const impact = change({ checked: count })
-    render(<ChangeImpact id="change" impact={impact} />)
+    render(<ChangeImpact id="change" impact={impact} removals={0} />)
 
     expect(summary(impact)).toBe(text)
     expect(screen.getByTestId('icon-Check')).toBeInTheDocument()
@@ -287,7 +287,7 @@ describe('ChangeImpact', () => {
 
   it('says only that we can’t tell when no email had an answer', () => {
     const impact = change({ checked: 0, unknown: 1 })
-    const { container } = render(<ChangeImpact id="change" impact={impact} />)
+    const { container } = render(<ChangeImpact id="change" impact={impact} removals={0} />)
 
     expect(container).toHaveTextContent(
       /^We can't tell for 1 Inbox email. It may have arrived before we kept filter results.$/,
@@ -295,9 +295,31 @@ describe('ChangeImpact', () => {
     expect(summary(impact)).toBe(container.textContent)
   })
 
+  it.each([
+    [1, 'sender'],
+    [2, 'senders'],
+  ])('says the count rests on %s trusted sender removals too', (removals, noun) => {
+    const impact = change({ inbox: matching.inbox })
+    render(<ChangeImpact id="change" impact={impact} removals={removals} />)
+
+    expect(summary(impact, removals)).toBe(
+      `Would have sent 2 of 60 Inbox emails to Spam: We counted this as if you also removed the trusted ${noun} suggested here.`,
+    )
+  })
+
+  it.each([
+    ['a removal itself', change({ kind: 'removeTrustedSender', value: '@shop.example' }), /to Spam$/],
+    ['a change with no emails checked', change({ checked: 0, unknown: 3 }), /filter results\.$/],
+  ])('does not mention removals for %s', (_name, impact, ending) => {
+    render(<ChangeImpact id="change" impact={impact} removals={1} />)
+
+    expect(summary(impact, 1)).toMatch(ending)
+    expect(screen.queryByText(/as if you also removed/)).not.toBeInTheDocument()
+  })
+
   it('says so when the Inbox is empty', () => {
     const impact = change({ checked: 0 })
-    render(<ChangeImpact id="change" impact={impact} />)
+    render(<ChangeImpact id="change" impact={impact} removals={0} />)
 
     expect(summary(impact)).toBe('Your Inbox is empty, so we had nothing to check.')
   })

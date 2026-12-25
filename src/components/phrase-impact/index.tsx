@@ -229,6 +229,7 @@ export const PhraseImpactFailed = ({ id }: { id: string }): React.ReactNode => (
 )
 
 const unknownTextId = (id: string): string => `${id}-unknown`
+const removalTextId = (id: string): string => `${id}-removal`
 
 const wouldHaveSent = (count: number, checked: number): string =>
   count > 0
@@ -240,13 +241,29 @@ const wouldHaveSent = (count: number, checked: number): string =>
 // ChangeImpact shows a result line unless every email is unknown, and an unknown line when any is.
 const showsResult = ({ checked, unknown }: SpamChangeImpact): boolean => checked > 0 || unknown === 0
 
-// The ids of ChangeImpact's count lines, without its email list, for an aria-describedby that stays short.
-export const changeSummaryIds = (id: string, impact: SpamChangeImpact): string =>
-  [...(showsResult(impact) ? [inboxTextId(id)] : []), ...(impact.unknown > 0 ? [unknownTextId(id)] : [])].join(' ')
+// Whether the count rests on trusted sender removals the row itself does not make.
+const showsRemoval = ({ checked, kind }: SpamChangeImpact, removals: number): boolean =>
+  removals > 0 && checked > 0 && kind !== 'removeTrustedSender'
+
+// The ids of ChangeImpact's lines, without its email list, for an aria-describedby that stays short.
+export const changeSummaryIds = (id: string, impact: SpamChangeImpact, removals: number): string =>
+  [
+    ...(showsResult(impact) ? [inboxTextId(id)] : []),
+    ...(showsRemoval(impact, removals) ? [removalTextId(id)] : []),
+    ...(impact.unknown > 0 ? [unknownTextId(id)] : []),
+  ].join(' ')
+
+export interface ChangeImpactProps {
+  id: string
+  impact: SpamChangeImpact
+  // How many trusted sender removals were checked in the same request. The API counts the other changes as if those
+  // were made too.
+  removals: number
+}
 
 // Shows what one settings change would have done to the Inbox, from the API's answer. Emails with no answer get
 // their own line, so they never read as "none".
-export const ChangeImpact = ({ id, impact }: { id: string; impact: SpamChangeImpact }): React.ReactNode => {
+export const ChangeImpact = ({ id, impact, removals }: ChangeImpactProps): React.ReactNode => {
   const { checked, inbox, unknown } = impact
   return (
     <span className="block" id={id}>
@@ -259,6 +276,11 @@ export const ChangeImpact = ({ id, impact }: { id: string; impact: SpamChangeImp
             </span>
             {inbox.count > 0 && <EmailList folder={inbox} />}
           </span>
+        </span>
+      )}
+      {showsRemoval(impact, removals) && (
+        <span className="mt-1.5 block pl-[18px] text-xs" id={removalTextId(id)} style={LINE_STYLE}>
+          We counted this as if you also removed the trusted {removals === 1 ? 'sender' : 'senders'} suggested here.
         </span>
       )}
       {unknown > 0 && (

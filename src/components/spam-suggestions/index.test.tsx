@@ -1216,6 +1216,18 @@ describe('SpamSuggestions component', () => {
       ).toHaveAccessibleDescription(/Would have sent none of 100 Inbox emails to Spam/)
     })
 
+    it('says a count rests on the suggested removal, on the other settings rows only', async () => {
+      await renderChecked(
+        [medium, removeSender],
+        [changeImpact({ kind: 'raiseSensitivity', value: 'medium' }, { inbox: inboxHit }), changeImpact(removeChange)],
+      )
+
+      expect(screen.getByRole('checkbox', { name: 'Raise sensitivity to Medium' })).toHaveAccessibleDescription(
+        /We counted this as if you also removed the trusted sender suggested here\.$/,
+      )
+      expect(screen.getAllByText(/as if you also removed/)).toHaveLength(1)
+    })
+
     it('unticks a setting we picked once the check finds it would catch Inbox mail', async () => {
       await renderChecked(
         [medium, removeSender],
@@ -1473,7 +1485,7 @@ describe('SpamSuggestions component', () => {
       renderExplained(explained({ outcome: 'trusted' }), [removeSender, lottery])
 
       expect(await explanationRegion()).toHaveTextContent(
-        'You trust this sender, so your spam filter let the email through. The other changes here will catch mail like it only if you also remove the sender from trusted senders.',
+        'You trust this sender, so your spam filter lets their mail through when we can verify it. Any other change here will catch mail like it only if you also remove every trusted entry for this sender.',
       )
     })
 
@@ -1481,24 +1493,24 @@ describe('SpamSuggestions component', () => {
       renderExplained(explained({ outcome: 'trusted', signals: [] }), [removeSender])
 
       expect(await explanationRegion()).toHaveTextContent(
-        /You trust this sender, so your spam filter let the email through\. Nothing about the email looked suspicious\.$/,
+        /You trust this sender, so your spam filter lets their mail through when we can verify it\. Nothing about the email looked suspicious\.$/,
       )
     })
 
-    it.each(['belowThreshold', 'trusted'] as const)(
-      'says there is no good change, with the reason, for %s',
-      async (outcome) => {
-        renderExplained(explained({ outcome }))
-        const region = await explanationRegion()
+    it.each([
+      ['belowThreshold', 'If you keep getting mail like it, add a block phrase under Spam filter in Settings.'],
+      ['trusted', 'To stop mail like it, remove the sender from trusted senders in Settings, then add a block phrase.'],
+    ] as const)('says there is no good change, with the reason and what to do, for %s', async (outcome, advice) => {
+      renderExplained(explained({ outcome }))
+      const region = await explanationRegion()
 
-        expect(dialogStatus()).toHaveTextContent(
-          `We didn't find a good rule change for “${emailSubject}”.It's still in Spam, and you can change your spam filter anytime in Settings.`,
-        )
-        expect(signs(region)).toHaveLength(2)
-        expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
-        expect(emails.postSpamImpact).not.toHaveBeenCalled()
-      },
-    )
+      expect(dialogStatus()).toHaveTextContent(
+        `We didn't find a good rule change for “${emailSubject}”.It's still in Spam. ${advice}`,
+      )
+      expect(signs(region)).toHaveLength(2)
+      expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+      expect(emails.postSpamImpact).not.toHaveBeenCalled()
+    })
 
     it('says no change is needed when the current settings already catch it', async () => {
       renderExplained(explained({ outcome: 'caughtNow' }))
@@ -1506,7 +1518,33 @@ describe('SpamSuggestions component', () => {
       expect(await explanationRegion()).toHaveTextContent(
         'With your current settings, mail like this already goes to Spam.',
       )
+      expect(screen.queryByText(/The changes below/)).not.toBeInTheDocument()
       expect(dialogStatus()).toHaveTextContent(`You don't need a rule change for “${emailSubject}”.`)
+    })
+
+    it('says the changes are optional when the current settings already catch it', async () => {
+      renderExplained(explained({ outcome: 'caughtNow' }), [lottery])
+
+      expect(await explanationRegion()).toHaveTextContent(
+        "You don't need to change anything. The changes below would catch more mail.",
+      )
+    })
+
+    it('blames no setting for an email that failed the scan', async () => {
+      renderExplained(explained({ outcome: 'caughtNow', signals: ['ses-fail'] }))
+
+      const region = await explanationRegion()
+      expect(region).toHaveTextContent(
+        'Mail that fails our spam or virus scan always goes to Spam. You may have moved this email out of Spam before.',
+      )
+      expect(region).not.toHaveTextContent('Your settings may have changed')
+    })
+
+    it('names the email before saying why it got through', async () => {
+      renderExplained(explained(), [lottery])
+
+      const heading = await screen.findByRole('heading', { name: 'Why it got through' })
+      expect(screen.getByText(/^Based on/).compareDocumentPosition(heading)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
     })
 
     it.each([

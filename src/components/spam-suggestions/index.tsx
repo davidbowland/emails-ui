@@ -32,6 +32,7 @@ import {
   HttpError,
   SpamChangeImpact,
   SpamExplanation,
+  SpamExplanationOutcome,
   SpamFilter,
   SpamImpactResponse,
   SpamPhraseImpact,
@@ -152,12 +153,20 @@ const stateMessages = (
   },
 })
 
+const EXPLAINED_ZERO_DETAILS: Readonly<Record<SpamExplanationOutcome, string>> = {
+  belowThreshold:
+    "It's still in Spam. If you keep getting mail like it, add a block phrase under Spam filter in Settings.",
+  caughtNow: "It's still in Spam, and you can change your spam filter anytime in Settings.",
+  trusted:
+    "It's still in Spam. To stop mail like it, remove the sender from trusted senders in Settings, then add a block phrase.",
+}
+
 // The no-suggestions message when the API said why the email got through.
 const explainedZeroMessage = (
   name: React.ReactNode,
   { outcome }: SpamExplanation,
 ): { detail: string; lead: React.ReactNode } => ({
-  detail: "It's still in Spam, and you can change your spam filter anytime in Settings.",
+  detail: EXPLAINED_ZERO_DETAILS[outcome],
   lead:
     outcome === 'caughtNow' ? (
       <>You don&apos;t need a rule change for {name}.</>
@@ -392,6 +401,7 @@ const SpamSuggestions = ({
 
   const impactResponse = impactState.status === 'done' ? impactState.response : undefined
   const phraseCount = suggestions.filter(isPhrase).length
+  const removals = suggestions.filter(({ kind }) => kind === 'removeTrustedSender').length
   const pickedSuggestions = suggestions.filter((suggestion) => selection.picked.has(suggestion.id))
   const pickedCount = pickedSuggestions.length
   const matchingPicks = impactResponse
@@ -428,7 +438,10 @@ const SpamSuggestions = ({
     }
     const changeImpact = changeAnswer(impactResponse, suggestions, suggestion)
     return changeImpact
-      ? { describedBy: changeSummaryIds(id, changeImpact), line: <ChangeImpact id={id} impact={changeImpact} /> }
+      ? {
+          describedBy: changeSummaryIds(id, changeImpact, removals),
+          line: <ChangeImpact id={id} impact={changeImpact} removals={removals} />,
+        }
       : { describedBy: id, line: <ImpactLine id={id} suggestion={suggestion} /> }
   }
 
@@ -550,11 +563,18 @@ const SpamSuggestions = ({
           </span>
         )}
       </div>
+      {/* Before the explanation, whose "this email" is the one named here. */}
+      {showRows && (
+        <p className="text-xs" style={{ color: 'var(--text-paper-muted)', overflowWrap: 'anywhere' }}>
+          Based on {movedEmailName(emailSubject, emailFrom)}.
+        </p>
+      )}
       {/* A region of its own, so it is announced once and not again when the check updates the summary above. */}
       <div role="status">
         {explanation && (showRows || state === 'zero') && (
           <Explanation
             explanation={explanation}
+            hasSuggestions={suggestions.length > 0}
             needsRemoval={suggestions.some(({ kind }) => kind !== 'removeTrustedSender')}
           />
         )}
@@ -578,10 +598,7 @@ const SpamSuggestions = ({
       </div>
       {showRows && (
         <>
-          <p className="mb-1 text-xs" style={{ color: 'var(--text-paper-muted)', overflowWrap: 'anywhere' }}>
-            Based on {movedEmailName(emailSubject, emailFrom)}.
-          </p>
-          <p className="mb-3">
+          <p className="mb-3 mt-1">
             {defaultPickCount === 0
               ? 'Pick the changes you want. We save nothing until you apply them.'
               : 'We picked the safer changes for you. You can change them. We save nothing until you apply them.'}

@@ -37,19 +37,32 @@ export const parseExplanation = (value: unknown): SpamExplanation | undefined =>
     : undefined
 }
 
-const reasonSentence = ({ outcome, sensitivity, signals }: SpamExplanation, needsRemoval: boolean): string => {
+const caughtNowSentence = (signals: string[]): string =>
+  signals.includes('ses-fail')
+    ? 'Mail that fails our spam or virus scan always goes to Spam. You may have moved this email out of Spam before.'
+    : 'With your current settings, mail like this already goes to Spam. Your settings may have changed since it arrived, or you may have moved it out of Spam before.'
+
+const reasonSentence = (
+  { outcome, sensitivity, signals }: SpamExplanation,
+  { hasSuggestions, needsRemoval }: Pick<ExplanationProps, 'hasSuggestions' | 'needsRemoval'>,
+): string => {
   const nothingSuspicious = signals.length === 0
   switch (outcome) {
     case 'trusted':
       return [
-        'You trust this sender, so your spam filter let the email through.',
+        'You trust this sender, so your spam filter lets their mail through when we can verify it.',
         ...(needsRemoval
-          ? ['The other changes here will catch mail like it only if you also remove the sender from trusted senders.']
+          ? [
+              'Any other change here will catch mail like it only if you also remove every trusted entry for this sender.',
+            ]
           : []),
         ...(nothingSuspicious ? ['Nothing about the email looked suspicious.'] : []),
       ].join(' ')
     case 'caughtNow':
-      return 'With your current settings, mail like this already goes to Spam. Your settings may have changed since it arrived, or you may have moved it out of Spam before.'
+      return [
+        caughtNowSentence(signals),
+        ...(hasSuggestions ? ["You don't need to change anything. The changes below would catch more mail."] : []),
+      ].join(' ')
     default:
       return nothingSuspicious
         ? 'Nothing about this email looked suspicious to your spam filter.'
@@ -59,11 +72,12 @@ const reasonSentence = ({ outcome, sensitivity, signals }: SpamExplanation, need
 
 export interface ExplanationProps {
   explanation: SpamExplanation
+  hasSuggestions: boolean
   // Whether the dialog offers changes that do nothing while the sender is trusted.
   needsRemoval: boolean
 }
 
-const Explanation = ({ explanation, needsRemoval }: ExplanationProps): React.ReactNode => {
+const Explanation = ({ explanation, hasSuggestions, needsRemoval }: ExplanationProps): React.ReactNode => {
   // Signs we have no words for are left out.
   const signs = explanation.signals.flatMap((signal) => SIGNS.get(signal) ?? [])
   return (
@@ -72,7 +86,7 @@ const Explanation = ({ explanation, needsRemoval }: ExplanationProps): React.Rea
         Why it got through
       </SectionHeading>
       <p className="mt-0.5" style={{ color: 'var(--text-paper)' }}>
-        {reasonSentence(explanation, needsRemoval)}
+        {reasonSentence(explanation, { hasSuggestions, needsRemoval })}
       </p>
       {signs.length > 0 && (
         <>

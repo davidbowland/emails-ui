@@ -91,6 +91,12 @@ jest.mock('@components/spam-filter-settings', () => {
         'Add a trusted sender',
       ),
       React.createElement('button', { onClick: () => onChange({ ...value, sensitivity: 'high' }) }, 'Choose high'),
+      React.createElement('input', {
+        'aria-label': 'Suspicious senders',
+        checked: value.blockSuspiciousSenders ?? false,
+        onChange: (event: any) => onChange({ ...value, blockSuspiciousSenders: event.target.checked }),
+        type: 'checkbox',
+      }),
       React.createElement(
         'button',
         { onClick: () => onErrorChange('blockPhrases', 'That phrase is refused.') },
@@ -1132,6 +1138,45 @@ describe('AccountSettings component', () => {
       })
     })
 
+    it('expect blocking suspicious senders turned off with an explicit false', async () => {
+      jest.mocked(emails).getAccount.mockResolvedValueOnce({
+        ...account,
+        spamFilter: { ...DEFAULT_SPAM_FILTER, blockSuspiciousSenders: true },
+      })
+      render(<AccountSettings />)
+
+      await userEvent.click(await screen.findByLabelText('Suspicious senders'))
+      expect(await findBar()).toHaveTextContent('Not saved yet: Spam filter')
+      await pressSave()
+
+      expect(emails.putAccount).toHaveBeenCalledWith(
+        user.username,
+        expect.objectContaining({ spamFilter: { ...DEFAULT_SPAM_FILTER, blockSuspiciousSenders: false } }),
+      )
+      expect(emails.postSpamImpact).not.toHaveBeenCalled()
+    })
+
+    it('expect Discard to restore the suspicious senders setting and Undo to bring the edit back', async () => {
+      render(<AccountSettings />)
+
+      await userEvent.click(await screen.findByLabelText('Suspicious senders'))
+      await userEvent.click(within(await findBar()).getByRole('button', { name: 'Discard' }))
+      expect(screen.getByLabelText('Suspicious senders')).not.toBeChecked()
+
+      await userEvent.click(within(await findBar()).getByRole('button', { name: 'Undo' }))
+      expect(screen.getByLabelText('Suspicious senders')).toBeChecked()
+    })
+
+    it('expect no bar once the suspicious senders setting is ticked and unticked', async () => {
+      render(<AccountSettings />)
+
+      await userEvent.click(await screen.findByLabelText('Suspicious senders'))
+      await findBar()
+      await userEvent.click(screen.getByLabelText('Suspicious senders'))
+
+      await waitFor(() => expect(queryBar()).not.toBeInTheDocument())
+    })
+
     it('expect the Inbox never loaded, since the endpoint does the checking', async () => {
       render(<AccountSettings />)
 
@@ -1625,6 +1670,17 @@ describe('save-state', () => {
         EMPTY_DRAFTS,
       ),
     ).toEqual(['spam'])
+  })
+
+  it('changedSections treats a missing suspicious senders setting as off', () => {
+    const { fields } = setup()
+    const withSetting = (blockSuspiciousSenders: boolean) => ({
+      ...fields,
+      spamFilter: { ...fields.spamFilter, blockSuspiciousSenders },
+    })
+
+    expect(changedSections(account, withSetting(false), EMPTY_DRAFTS)).toEqual([])
+    expect(changedSections(account, withSetting(true), EMPTY_DRAFTS)).toEqual(['spam'])
   })
 
   it('commitDrafts adds every valid draft', () => {

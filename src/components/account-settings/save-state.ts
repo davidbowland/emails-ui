@@ -1,6 +1,7 @@
 import { forwardAddressError } from '@components/address-line'
 import { bounceRuleError } from '@components/bounce-sender-input'
 import { blockPhraseError, trustedSenderError } from '@components/spam-filter-settings'
+import { sameBlockSuspiciousSenders } from '@services/spam-impact'
 import { Account, DEFAULT_SPAM_FILTER, SpamFilter } from '@types'
 
 export type SectionKey = 'name' | 'forwarding' | 'bounce' | 'spam'
@@ -53,6 +54,7 @@ const sectionChanged = (account: Account, fields: Fields, drafts: Drafts, sectio
     bounce: () => !sameList(fields.bounceSenders, account.bounceSenders),
     spam: () =>
       fields.spamFilter.sensitivity !== saved.sensitivity ||
+      !sameBlockSuspiciousSenders(fields.spamFilter, saved) ||
       !sameList(fields.spamFilter.blockPhrases, saved.blockPhrases) ||
       !sameList(fields.spamFilter.trustedSenders, saved.trustedSenders),
   }[section]

@@ -138,6 +138,45 @@ describe('SpamFilterSettings', () => {
     })
   })
 
+  describe('suspicious senders', () => {
+    const suspiciousSenders = (): HTMLElement =>
+      screen.getByRole('checkbox', { name: 'Send suspicious senders to Spam' })
+
+    it('says what it catches and what still skips it', () => {
+      renderSettings()
+
+      expect(suspiciousSenders()).toHaveAccessibleDescription(
+        "Catches mail that shows both signs: we can't confirm it came from the address it shows, and replies go to an address that doesn't match the sender's name. Mail from trusted senders still skips this when we can verify it.",
+      )
+    })
+
+    it('is off for an account that never set it, and turns on with the rest of the filter unchanged', async () => {
+      renderSettings()
+      expect(suspiciousSenders()).not.toBeChecked()
+
+      await userEvent.click(suspiciousSenders())
+
+      expect(onChange).toHaveBeenCalledWith({ ...spamFilter, blockSuspiciousSenders: true })
+    })
+
+    it('turns off with an explicit false', async () => {
+      renderSettings({ value: { ...spamFilter, blockSuspiciousSenders: true } })
+      expect(suspiciousSenders()).toBeChecked()
+
+      await userEvent.click(suspiciousSenders())
+
+      expect(onChange).toHaveBeenCalledWith({ ...spamFilter, blockSuspiciousSenders: false })
+    })
+
+    it('reports nothing while the page is saving', async () => {
+      renderSettings({ readOnly: true })
+
+      await userEvent.click(suspiciousSenders())
+
+      expect(onChange).not.toHaveBeenCalled()
+    })
+  })
+
   describe('block phrases', () => {
     it('labels the box and asks for a phrase', () => {
       renderSettings()

@@ -43,8 +43,8 @@ const caughtNowSentence = (signals: string[]): string =>
     : 'With your current settings, mail like this already goes to Spam. Your settings may have changed since it arrived, or you may have moved it out of Spam before.'
 
 const reasonSentence = (
-  { outcome, sensitivity, signals }: SpamExplanation,
-  { hasSuggestions, needsRemoval, offersRaise }: Omit<ExplanationProps, 'explanation'>,
+  { outcome, removalIsEnough, sensitivity, signals }: SpamExplanation,
+  { hasSuggestions, needsRemoval, offersRemoval }: Omit<ExplanationProps, 'explanation'>,
 ): string => {
   const nothingSuspicious = signals.length === 0
   switch (outcome) {
@@ -59,9 +59,7 @@ const reasonSentence = (
               'Any other change here will catch mail like it only if you also remove every trusted entry for this sender.',
             ]
           : []),
-        ...(offersRaise
-          ? [`Removing the sender alone won't catch mail like it at ${SENSITIVITY_LABELS[sensitivity]} sensitivity.`]
-          : []),
+        ...(offersRemoval && removalIsEnough === false ? ["Removing the sender alone won't catch mail like it."] : []),
         ...(nothingSuspicious ? ['Nothing about the email looked suspicious.'] : []),
       ].join(' ')
     case 'caughtNow':
@@ -81,9 +79,7 @@ export interface ExplanationProps {
   hasSuggestions: boolean
   // Whether the dialog offers changes that do nothing while the sender is trusted.
   needsRemoval: boolean
-  // Whether the dialog offers to raise sensitivity. For a trusted sender the API does so only when removing them would not
-  // be enough.
-  offersRaise: boolean
+  offersRemoval: boolean
 }
 
 const Explanation = ({ explanation, ...offered }: ExplanationProps): React.ReactNode => {

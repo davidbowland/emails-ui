@@ -193,6 +193,8 @@ export type SpamExplanationOutcome = 'belowThreshold' | 'trusted' | 'caughtNow'
 // Why the filter let an email through, from the result recorded when it arrived. The API sends facts; the UI words them.
 export interface SpamExplanation {
   outcome: SpamExplanationOutcome
+  // Only for a trusted sender: whether removing them, with no other change, would catch the email.
+  removalIsEnough?: boolean
   // The account's current setting.
   sensitivity: SpamSensitivity
   // Ids of the signs that fired. The UI skips any it doesn't know.

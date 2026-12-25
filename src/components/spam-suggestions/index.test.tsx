@@ -1489,12 +1489,20 @@ describe('SpamSuggestions component', () => {
       )
     })
 
-    it('says removing a trusted sender is not enough when a raise is offered too', async () => {
-      renderExplained(explained({ outcome: 'trusted' }), [removeSender, raiseHigh])
+    it('says when removing a trusted sender is not enough', async () => {
+      renderExplained(explained({ outcome: 'trusted', removalIsEnough: false }), [removeSender, lottery])
 
-      expect(await explanationRegion()).toHaveTextContent(
-        "Removing the sender alone won't catch mail like it at Medium sensitivity.",
-      )
+      expect(await explanationRegion()).toHaveTextContent("Removing the sender alone won't catch mail like it.")
+    })
+
+    it.each([
+      ['it is enough', true, [removeSender, lottery]],
+      ['the API did not say', undefined, [removeSender, lottery]],
+      ['no removal is offered', false, []],
+    ])('does not say removing the sender is not enough when %s', async (_name, removalIsEnough, rows) => {
+      renderExplained(explained({ outcome: 'trusted', removalIsEnough }), rows)
+
+      expect(await explanationRegion()).not.toHaveTextContent('Removing the sender alone')
     })
 
     it('mentions no other changes when removing the sender is the only one', async () => {

@@ -1,6 +1,10 @@
 import React from 'react'
 
 import {
+  ChangeFootnote,
+  ChangeImpact,
+  ChangeImpactFailed,
+  changeSummaryIds,
   ImpactFootnote,
   impactSummaryIds,
   isSpamImpactResponse,
@@ -11,7 +15,14 @@ import {
 import { spamImpactIncomplete, spamImpactResponse } from '@test/__mocks__'
 import '@testing-library/jest-dom'
 import { render, screen, within } from '@testing-library/react'
-import { SpamCheckedCount, SpamFolderImpact, SpamImpactEmail, SpamImpactResponse, SpamPhraseImpact } from '@types'
+import {
+  SpamChangeImpact,
+  SpamCheckedCount,
+  SpamFolderImpact,
+  SpamImpactEmail,
+  SpamImpactResponse,
+  SpamPhraseImpact,
+} from '@types'
 
 const [matching, clean] = spamImpactResponse.phrases
 const { checked } = spamImpactResponse
@@ -225,6 +236,127 @@ describe('PhraseImpactFailed', () => {
   })
 })
 
+describe('ChangeImpact', () => {
+  const change = (impact: Partial<SpamChangeImpact>): SpamChangeImpact => ({
+    checked: 60,
+    inbox: folder(0),
+    kind: 'raiseSensitivity',
+    unknown: 0,
+    value: 'high',
+    ...impact,
+  })
+  // The text a control described by the summary ids would read.
+  const summary = (impact: SpamChangeImpact, removals = 0): string =>
+    changeSummaryIds('change', impact, removals)
+      .split(' ')
+      .map((id) => document.getElementById(id)?.textContent)
+      .join(' ')
+
+  it('shows how many Inbox emails it would have sent to Spam, with examples', () => {
+    const impact = change({ inbox: { ...matching.inbox, count: 3 } })
+    render(<ChangeImpact id="change" impact={impact} removals={0} />)
+
+    expect(screen.getByText('Would have sent 3 of 60 Inbox emails to Spam:')).toBeVisible()
+    expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      'Lunch on Friday — friend@domain.com',
+      'Your receipt — billing@shop.com',
+      'and 1 more',
+    ])
+    expect(screen.getByTestId('icon-TriangleAlert')).toHaveAttribute('aria-hidden', 'true')
+  })
+
+  it('leaves the email list out of the summary', () => {
+    const impact = change({ inbox: matching.inbox, unknown: 40 })
+    render(<ChangeImpact id="change" impact={impact} removals={0} />)
+
+    expect(summary(impact)).toBe(
+      "Would have sent 2 of 60 Inbox emails to Spam: We can't tell for 40 Inbox emails. They may have arrived before we kept filter results.",
+    )
+  })
+
+  it.each([
+    [60, 'Would have sent none of 60 Inbox emails to Spam'],
+    [1, "Wouldn't have sent the 1 Inbox email we checked to Spam"],
+  ])('says so when it would have sent none of %s', (count, text) => {
+    const impact = change({ checked: count })
+    render(<ChangeImpact id="change" impact={impact} removals={0} />)
+
+    expect(summary(impact)).toBe(text)
+    expect(screen.getByTestId('icon-Check')).toBeInTheDocument()
+  })
+
+  it('says only that we can’t tell when no email had an answer', () => {
+    const impact = change({ checked: 0, unknown: 1 })
+    const { container } = render(<ChangeImpact id="change" impact={impact} removals={0} />)
+
+    expect(container).toHaveTextContent(
+      /^We can't tell for 1 Inbox email. It may have arrived before we kept filter results.$/,
+    )
+    expect(summary(impact)).toBe(container.textContent)
+  })
+
+  it.each([
+    [1, 'sender'],
+    [2, 'senders'],
+  ])('says the count rests on %s trusted sender removals too', (removals, noun) => {
+    const impact = change({ inbox: matching.inbox })
+    render(<ChangeImpact id="change" impact={impact} removals={removals} />)
+
+    expect(summary(impact, removals)).toBe(
+      `Would have sent 2 of 60 Inbox emails to Spam: We counted this as if you also removed the trusted ${noun} suggested here.`,
+    )
+  })
+
+  it.each([
+    [2, 'sender'],
+    [3, 'senders'],
+  ])('says a removal, one of %s, was counted with the others', (removals, noun) => {
+    const impact = change({ kind: 'removeTrustedSender', value: '@shop.example' })
+    render(<ChangeImpact id="change" impact={impact} removals={removals} />)
+
+    expect(summary(impact, removals)).toBe(
+      `Would have sent none of 60 Inbox emails to Spam We counted this as if you also removed the other trusted ${noun} suggested here.`,
+    )
+  })
+
+  it.each([
+    ['the only removal', change({ kind: 'removeTrustedSender', value: '@shop.example' }), /to Spam$/],
+    ['a change with no emails checked', change({ checked: 0, unknown: 3 }), /filter results\.$/],
+  ])('does not mention removals for %s', (_name, impact, ending) => {
+    render(<ChangeImpact id="change" impact={impact} removals={1} />)
+
+    expect(summary(impact, 1)).toMatch(ending)
+    expect(screen.queryByText(/as if you also removed/)).not.toBeInTheDocument()
+  })
+
+  it('says so when the Inbox is empty', () => {
+    const impact = change({ checked: 0 })
+    render(<ChangeImpact id="change" impact={impact} removals={0} />)
+
+    expect(summary(impact)).toBe('Your Inbox is empty, so we had nothing to check.')
+  })
+})
+
+describe('ChangeImpactFailed', () => {
+  it('shows that the check failed', () => {
+    render(<ChangeImpactFailed id="failed" />)
+
+    expect(screen.getByText("We couldn't check this change against your mail.")).toBeVisible()
+  })
+})
+
+describe('ChangeFootnote', () => {
+  it('says what the answer rests on', () => {
+    render(<ChangeFootnote />)
+
+    expect(
+      screen.getByText(
+        'We judged settings changes by the results we saved when each email arrived. They apply to new mail only.',
+      ),
+    ).toBeVisible()
+  })
+})
+
 describe('ImpactFootnote', () => {
   it('shows the full sentence when saving', () => {
     render(<ImpactFootnote checked={checked} mode="save" phraseCount={2} />)
@@ -367,6 +499,33 @@ describe('isSpamImpactResponse', () => {
       ;(phrase.inbox as { emails: Record<string, unknown>[] }).emails[0].subject = undefined
     })
     expect(isSpamImpactResponse(value, 2)).toBe(false)
+  })
+
+  describe('with settings changes', () => {
+    const change = { checked: 60, inbox: matching.inbox, kind: 'raiseSensitivity', unknown: 40, value: 'high' }
+
+    it('accepts one entry per change', () => {
+      expect(isSpamImpactResponse({ ...clone(), changes: [change] }, 2, 1)).toBe(true)
+    })
+
+    it('accepts an answer with no changes, from an older API', () => {
+      expect(isSpamImpactResponse(clone(), 2, 1)).toBe(true)
+    })
+
+    it.each([
+      ['too few changes', []],
+      ['too many changes', [change, change]],
+      ['changes that is not an array', { 0: change }],
+      ['changes that is null', null],
+      ['a null change', [null]],
+      ['a change without a kind', [{ ...change, kind: undefined }]],
+      ['a change without a value', [{ ...change, value: undefined }]],
+      ['a checked that is not a number', [{ ...change, checked: '60' }]],
+      ['a missing unknown', [{ ...change, unknown: undefined }]],
+      ['a malformed inbox', [{ ...change, inbox: { count: 1 } }]],
+    ])('rejects %s', (_name, changes) => {
+      expect(isSpamImpactResponse({ ...clone(), changes }, 2, 1)).toBe(false)
+    })
   })
 
   it('rejects a phrase entry that is null', () => {

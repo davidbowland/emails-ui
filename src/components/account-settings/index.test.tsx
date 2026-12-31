@@ -2,7 +2,7 @@ import { getCurrentUser } from 'aws-amplify/auth'
 import React from 'react'
 
 import AccountSettings from './index'
-import { changedSections, commitDrafts, draftLine, EMPTY_DRAFTS, ENTRY_NOUN, joinSections } from './save-state'
+import { changedSections, commitDrafts, draftLine, EMPTY_DRAFTS, joinSections } from './save-state'
 import AddressLine from '@components/address-line'
 import BounceSenderInput from '@components/bounce-sender-input'
 import { LeaveGuardProvider, useLeaveGuard } from '@components/leave-guard'
@@ -91,6 +91,12 @@ jest.mock('@components/spam-filter-settings', () => {
         'Add a trusted sender',
       ),
       React.createElement('button', { onClick: () => onChange({ ...value, sensitivity: 'high' }) }, 'Choose high'),
+      React.createElement('input', {
+        'aria-label': 'Suspicious senders',
+        checked: value.blockSuspiciousSenders ?? false,
+        onChange: (event: any) => onChange({ ...value, blockSuspiciousSenders: event.target.checked }),
+        type: 'checkbox',
+      }),
       React.createElement(
         'button',
         { onClick: () => onErrorChange('blockPhrases', 'That phrase is refused.') },
@@ -613,6 +619,15 @@ describe('AccountSettings component', () => {
       expect(box).toHaveFocus()
     })
 
+    it('expect a refused trusted sender named', async () => {
+      render(<AccountSettings />)
+
+      await userEvent.type(await screen.findByLabelText('Trusted senders'), '*')
+      await pressSave()
+
+      expect(within(await findBar()).getByText('Fix or clear the trusted sender you typed, then save.')).toBeVisible()
+    })
+
     it('expect several refused boxes named together, with the first focused', async () => {
       render(<AccountSettings />)
 
@@ -1132,6 +1147,45 @@ describe('AccountSettings component', () => {
       })
     })
 
+    it('expect blocking suspicious senders turned off with an explicit false', async () => {
+      jest.mocked(emails).getAccount.mockResolvedValueOnce({
+        ...account,
+        spamFilter: { ...DEFAULT_SPAM_FILTER, blockSuspiciousSenders: true },
+      })
+      render(<AccountSettings />)
+
+      await userEvent.click(await screen.findByLabelText('Suspicious senders'))
+      expect(await findBar()).toHaveTextContent('Not saved yet: Spam filter')
+      await pressSave()
+
+      expect(emails.putAccount).toHaveBeenCalledWith(
+        user.username,
+        expect.objectContaining({ spamFilter: { ...DEFAULT_SPAM_FILTER, blockSuspiciousSenders: false } }),
+      )
+      expect(emails.postSpamImpact).not.toHaveBeenCalled()
+    })
+
+    it('expect Discard to restore the suspicious senders setting and Undo to bring the edit back', async () => {
+      render(<AccountSettings />)
+
+      await userEvent.click(await screen.findByLabelText('Suspicious senders'))
+      await userEvent.click(within(await findBar()).getByRole('button', { name: 'Discard' }))
+      expect(screen.getByLabelText('Suspicious senders')).not.toBeChecked()
+
+      await userEvent.click(within(await findBar()).getByRole('button', { name: 'Undo' }))
+      expect(screen.getByLabelText('Suspicious senders')).toBeChecked()
+    })
+
+    it('expect no bar once the suspicious senders setting is ticked and unticked', async () => {
+      render(<AccountSettings />)
+
+      await userEvent.click(await screen.findByLabelText('Suspicious senders'))
+      await findBar()
+      await userEvent.click(screen.getByLabelText('Suspicious senders'))
+
+      await waitFor(() => expect(queryBar()).not.toBeInTheDocument())
+    })
+
     it('expect the Inbox never loaded, since the endpoint does the checking', async () => {
       render(<AccountSettings />)
 
@@ -1627,6 +1681,17 @@ describe('save-state', () => {
     ).toEqual(['spam'])
   })
 
+  it('changedSections treats a missing suspicious senders setting as off', () => {
+    const { fields } = setup()
+    const withSetting = (blockSuspiciousSenders: boolean) => ({
+      ...fields,
+      spamFilter: { ...fields.spamFilter, blockSuspiciousSenders },
+    })
+
+    expect(changedSections(account, withSetting(false), EMPTY_DRAFTS)).toEqual([])
+    expect(changedSections(account, withSetting(true), EMPTY_DRAFTS)).toEqual(['spam'])
+  })
+
   it('commitDrafts adds every valid draft', () => {
     const { fields } = setup()
     const result = commitDrafts(fields, {
@@ -1693,13 +1758,5 @@ describe('save-state', () => {
     expect(draftLine(0)).toBeUndefined()
     expect(draftLine(1)).toBe("1 entry isn't added yet. Save adds it first.")
     expect(draftLine(2)).toBe("2 entries aren't added yet. Save adds them first.")
-  })
-
-  it('ENTRY_NOUN names each box', () => {
-    expect(ENTRY_NOUN.trustedSenders).toBe('trusted sender')
-  })
-
-  it('EMPTY_DRAFTS is blank in every box', () => {
-    expect(Object.values(EMPTY_DRAFTS)).toEqual(['', '', '', ''])
   })
 })

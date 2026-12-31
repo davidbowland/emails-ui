@@ -2,14 +2,15 @@ import React from 'react'
 
 import { CheckIcon, TriangleAlertIcon } from '@components/ui/icons'
 import Spinner from '@components/ui/spinner'
-import { SpamCheckedCount, SpamFolderImpact, SpamImpactResponse, SpamPhraseImpact } from '@types'
+import { SpamChangeImpact, SpamCheckedCount, SpamFolderImpact, SpamImpactResponse, SpamPhraseImpact } from '@types'
 
 type Checked = SpamImpactResponse['checked']
 
 export interface PhraseImpactProps {
   checked: Checked
   id: string
-  // Required, from the response: leaving it out would hide the incomplete-check warning. Needed for "but we couldn't check the rest of your Inbox", which `checked` alone can't tell.
+  // Required, from the response: leaving it out would hide the incomplete-check warning. Needed for "but we couldn't
+  // check the rest of your Inbox", which `checked` alone can't tell.
   inboxIncomplete: boolean
   impact: SpamPhraseImpact
 }
@@ -32,9 +33,22 @@ const isFolderImpact = (value: unknown): value is SpamFolderImpact =>
 const isPhraseImpact = (value: unknown): boolean =>
   isRecord(value) && typeof value.phrase === 'string' && isFolderImpact(value.inbox) && isFolderImpact(value.spam)
 
+const isChangeImpact = (value: unknown): boolean =>
+  isRecord(value) &&
+  typeof value.kind === 'string' &&
+  typeof value.value === 'string' &&
+  typeof value.checked === 'number' &&
+  typeof value.unknown === 'number' &&
+  isFolderImpact(value.inbox)
+
 // A shape guard, so a malformed response becomes a failed check instead of a thrown render.
-// `phraseCount` is the number of phrases sent; the API answers one entry per phrase, in order.
-export const isSpamImpactResponse = (value: unknown, phraseCount: number): value is SpamImpactResponse =>
+// `phraseCount` and `changeCount` are the numbers sent; the API answers one entry for each, in order. An older API
+// answers without `changes`, which is allowed.
+export const isSpamImpactResponse = (
+  value: unknown,
+  phraseCount: number,
+  changeCount = 0,
+): value is SpamImpactResponse =>
   isRecord(value) &&
   isRecord(value.checked) &&
   isCount(value.checked.inbox) &&
@@ -42,7 +56,9 @@ export const isSpamImpactResponse = (value: unknown, phraseCount: number): value
   typeof value.inboxIncomplete === 'boolean' &&
   Array.isArray(value.phrases) &&
   value.phrases.length === phraseCount &&
-  value.phrases.every(isPhraseImpact)
+  value.phrases.every(isPhraseImpact) &&
+  (value.changes === undefined ||
+    (Array.isArray(value.changes) && value.changes.length === changeCount && value.changes.every(isChangeImpact)))
 
 const emailNoun = (count: number): string => (count === 1 ? 'email' : 'emails')
 
@@ -194,9 +210,8 @@ export const PhraseImpact = ({ checked, id, impact, inboxIncomplete }: PhraseImp
   </span>
 )
 
-// No live region of its own: one per row would announce "Checking your mail…" once per phrase, and a
-// region inserted with its text is often not announced at all. Callers announce through a region that
-// stays mounted.
+// No live region of its own: one per row would announce "Checking your mail…" once per row, and a region inserted with
+// its text is often not announced at all. Callers announce through a region that stays mounted.
 export const PhraseImpactPending = ({ id }: { id: string }): React.ReactNode => (
   <span className={LINE_CLASS} id={id} style={LINE_STYLE}>
     <span aria-hidden="true" className="mt-px inline-flex flex-shrink-0">
@@ -211,6 +226,93 @@ export const PhraseImpactFailed = ({ id }: { id: string }): React.ReactNode => (
     <AlertMark />
     <span>We couldn&apos;t check this phrase against your mail.</span>
   </span>
+)
+
+const unknownTextId = (id: string): string => `${id}-unknown`
+const removalTextId = (id: string): string => `${id}-removal`
+
+const wouldHaveSent = (count: number, checked: number): string =>
+  count > 0
+    ? `Would have sent ${count} of ${checked} Inbox ${emailNoun(checked)} to Spam:`
+    : checked === 1
+      ? "Wouldn't have sent the 1 Inbox email we checked to Spam"
+      : `Would have sent none of ${checked} Inbox emails to Spam`
+
+// ChangeImpact shows a result line unless every email is unknown, and an unknown line when any is.
+const showsResult = ({ checked, unknown }: SpamChangeImpact): boolean => checked > 0 || unknown === 0
+
+// Whether the count rests on trusted sender removals the row itself does not make.
+const showsRemoval = ({ checked, kind }: SpamChangeImpact, removals: number): boolean =>
+  checked > 0 && removals > (kind === 'removeTrustedSender' ? 1 : 0)
+
+const removalNoun = ({ kind }: SpamChangeImpact, removals: number): string => {
+  const isRemoval = kind === 'removeTrustedSender'
+  const others = isRemoval ? removals - 1 : removals
+  return `the ${isRemoval ? 'other ' : ''}trusted ${others === 1 ? 'sender' : 'senders'}`
+}
+
+// The ids of ChangeImpact's lines, without its email list, for an aria-describedby that stays short.
+export const changeSummaryIds = (id: string, impact: SpamChangeImpact, removals: number): string =>
+  [
+    ...(showsResult(impact) ? [inboxTextId(id)] : []),
+    ...(showsRemoval(impact, removals) ? [removalTextId(id)] : []),
+    ...(impact.unknown > 0 ? [unknownTextId(id)] : []),
+  ].join(' ')
+
+export interface ChangeImpactProps {
+  id: string
+  impact: SpamChangeImpact
+  // How many trusted sender removals were checked in the same request. The API counts every change as if all of
+  // those were made too.
+  removals: number
+}
+
+// Shows what one settings change would have done to the Inbox, from the API's answer. Emails with no answer get
+// their own line, so they never read as "none".
+export const ChangeImpact = ({ id, impact, removals }: ChangeImpactProps): React.ReactNode => {
+  const { checked, inbox, unknown } = impact
+  return (
+    <span className="block" id={id}>
+      {showsResult(impact) && (
+        <span className={LINE_CLASS} style={LINE_STYLE}>
+          {inbox.count > 0 ? <AlertMark /> : <CheckMark />}
+          <span className="min-w-0">
+            <span id={inboxTextId(id)}>
+              {checked === 0 ? 'Your Inbox is empty, so we had nothing to check.' : wouldHaveSent(inbox.count, checked)}
+            </span>
+            {inbox.count > 0 && <EmailList folder={inbox} />}
+          </span>
+        </span>
+      )}
+      {showsRemoval(impact, removals) && (
+        <span className="mt-1.5 block pl-[18px] text-xs" id={removalTextId(id)} style={LINE_STYLE}>
+          We counted this as if you also removed {removalNoun(impact, removals)} suggested here.
+        </span>
+      )}
+      {unknown > 0 && (
+        <span className={LINE_CLASS} style={LINE_STYLE}>
+          <AlertMark />
+          <span id={unknownTextId(id)}>
+            We can&apos;t tell for {unknown} Inbox {emailNoun(unknown)}.{' '}
+            {unknown === 1 ? 'It may have arrived' : 'They may have arrived'} before we kept filter results.
+          </span>
+        </span>
+      )}
+    </span>
+  )
+}
+
+export const ChangeImpactFailed = ({ id }: { id: string }): React.ReactNode => (
+  <span className={LINE_CLASS} id={id} style={LINE_STYLE}>
+    <AlertMark />
+    <span>We couldn&apos;t check this change against your mail.</span>
+  </span>
+)
+
+export const ChangeFootnote = (): React.ReactNode => (
+  <p className="text-xs" style={{ color: 'var(--text-paper-muted)' }}>
+    We judged settings changes by the results we saved when each email arrived. They apply to new mail only.
+  </p>
 )
 
 // Where the footnote appears: 'suggest' before anything is added, so its last sentence is conditional;

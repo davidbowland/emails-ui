@@ -1,6 +1,7 @@
 import React, { useId } from 'react'
 
 import BounceSenderInput, { alreadyListed } from '@components/bounce-sender-input'
+import Checkbox from '@components/ui/checkbox'
 import FieldError from '@components/ui/field-error'
 import FormSection from '@components/ui/form-section'
 import PendingHint from '@components/ui/pending-hint'
@@ -202,6 +203,22 @@ const SpamFilterSettings = ({
         readOnly={readOnly}
         value={value.sensitivity}
       />
+
+      <div className="mt-3">
+        <Checkbox
+          checked={value.blockSuspiciousSenders ?? false}
+          details={
+            <span className="mt-0.5 block text-xs" style={textStyle}>
+              Catches mail that shows both signs: we can&apos;t confirm it came from the address it shows, and replies
+              go to an address that doesn&apos;t match the sender&apos;s name. Mail from trusted senders still skips
+              this when we can verify it.
+            </span>
+          }
+          label="Send suspicious senders to Spam"
+          onChange={(checked: boolean) => onChange({ ...value, blockSuspiciousSenders: checked })}
+          readOnly={readOnly}
+        />
+      </div>
 
       {LIST_KEYS.map((key) => (
         <React.Fragment key={key}>{renderList(key)}</React.Fragment>

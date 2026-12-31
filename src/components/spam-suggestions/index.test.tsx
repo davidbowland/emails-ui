@@ -129,7 +129,8 @@ describe('SpamSuggestions component', () => {
   }
 
   // The dialog's own live region. An unavailable footer button mounts a status region of its own for
-  // its reason, beside the button; the dialog's region is the one with no button beside it.
+  // its reason, beside the button. Two regions have no button beside them; this is the first, the summary.
+  // explanationRegion finds the other.
   const dialogStatus = (): HTMLElement =>
     screen
       .getAllByRole('status')
@@ -346,7 +347,7 @@ describe('SpamSuggestions component', () => {
 
       expect(groupNames()).toEqual(['Targeted', 'Aggressive'])
       expect(screen.queryByRole('heading', { name: 'Broader' })).not.toBeInTheDocument()
-      expect(screen.queryByText(/These catch more mail like this/)).not.toBeInTheDocument()
+      expect(screen.queryByText(/These catch more mail like that one/)).not.toBeInTheDocument()
     })
 
     it('treats a suggestion without a level as targeted', async () => {
@@ -784,7 +785,7 @@ describe('SpamSuggestions component', () => {
 
       await act(async () => reject(httpError(503)))
 
-      expect(console.error).not.toHaveBeenCalledWith('Error checking suggested phrases against mail', expect.anything())
+      expect(console.error).not.toHaveBeenCalledWith('Error checking suggested changes against mail', expect.anything())
     })
 
     it('says a sender change applies to new mail only', async () => {
@@ -1268,6 +1269,21 @@ describe('SpamSuggestions component', () => {
       expect(screen.getByRole('button', { name: 'Apply 1 change anyway' })).toBeInTheDocument()
     })
 
+    it('says the warning counts on a suggested removal only while that removal is not picked', async () => {
+      await renderChecked(
+        [medium, removeSender],
+        [changeImpact({ kind: 'raiseSensitivity', value: 'medium' }, { inbox: inboxHit }), changeImpact(removeChange)],
+      )
+      await pick('Raise sensitivity to Medium')
+      expect(screen.getByRole('note')).not.toHaveTextContent('as if you removed every trusted sender')
+
+      await pick('Remove @pitch.example from trusted senders')
+
+      expect(screen.getByRole('note')).toHaveTextContent(
+        /We counted settings changes as if you removed every trusted sender suggested here\.$/,
+      )
+    })
+
     it('warns about several settings, and about settings beside phrases', async () => {
       await renderChecked(
         [crypto, blockSuspicious, raiseHigh],
@@ -1559,8 +1575,10 @@ describe('SpamSuggestions component', () => {
     it('names the email before saying why it got through', async () => {
       renderExplained(explained(), [lottery])
 
-      const heading = await screen.findByRole('heading', { name: 'Why it got through' })
-      expect(screen.getByText(/^Based on/).compareDocumentPosition(heading)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+      const explanationHeading = await screen.findByRole('heading', { name: heading })
+      expect(screen.getByText(/^Based on/).compareDocumentPosition(explanationHeading)).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      )
     })
 
     it.each([

@@ -219,13 +219,17 @@ const impactDoneStatus = (response: SpamImpactResponse): string =>
     ? ''
     : `${phraseStatus(response)}${settingStatus(response)}` || ' We finished checking your mail.'
 
+// The API counts settings changes as if every suggested removal were made, so the warning says so when one isn't picked.
+const REMOVAL_CAVEAT = ' We counted settings changes as if you removed every trusted sender suggested here.'
+
 // The warning above the groups, for the picks the check found would catch Inbox mail.
-const pickWarning = (phrases: number, settings: number): string => {
+const pickWarning = (phrases: number, settings: number, hasUnpickedRemoval: boolean): string => {
+  const caveat = hasUnpickedRemoval ? REMOVAL_CAVEAT : ''
   if (phrases > 0 && settings > 0) {
-    return 'Some of your picks would catch mail like emails in your Inbox. Those emails stay put, but new mail like them will go to Spam, unless it comes from a trusted sender.'
+    return `Some of your picks would catch mail like emails in your Inbox. Those emails stay put, but new mail like them will go to Spam, unless it comes from a trusted sender.${caveat}`
   }
   if (settings > 0) {
-    return `${plural(settings, 'A picked settings change', 'Picked settings changes')} would have sent emails in your Inbox to Spam. Those emails stay put, but new mail like them will go to Spam.`
+    return `${plural(settings, 'A picked settings change', 'Picked settings changes')} would have sent emails in your Inbox to Spam. Those emails stay put, but new mail like them will go to Spam.${caveat}`
   }
   return phrases === 1
     ? 'A picked phrase matches emails in your Inbox. Those emails stay put, but new mail containing it will go to Spam, unless it comes from a trusted sender.'
@@ -385,7 +389,7 @@ const SpamSuggestions = ({
           })
           .catch((error: unknown) => {
             if (!current) return
-            console.error('Error checking suggested phrases against mail', error)
+            console.error('Error checking suggested changes against mail', error)
             setImpactState({ status: 'failed' })
           })
       })
@@ -402,6 +406,9 @@ const SpamSuggestions = ({
   const impactResponse = impactState.status === 'done' ? impactState.response : undefined
   const phraseCount = suggestions.filter(isPhrase).length
   const removals = suggestions.filter(({ kind }) => kind === 'removeTrustedSender').length
+  const hasUnpickedRemoval = suggestions.some(
+    ({ id, kind }) => kind === 'removeTrustedSender' && !selection.picked.has(id),
+  )
   const pickedSuggestions = suggestions.filter((suggestion) => selection.picked.has(suggestion.id))
   const pickedCount = pickedSuggestions.length
   const matchingPicks = impactResponse
@@ -575,7 +582,7 @@ const SpamSuggestions = ({
           <Explanation
             explanation={explanation}
             hasSuggestions={suggestions.length > 0}
-            needsRemoval={suggestions.some(({ kind }) => kind !== 'removeTrustedSender')}
+            offersOtherChanges={suggestions.some(({ kind }) => kind !== 'removeTrustedSender')}
             offersRemoval={removals > 0}
           />
         )}
@@ -615,7 +622,7 @@ const SpamSuggestions = ({
               }}
             >
               <TriangleAlertIcon className="mt-0.5 flex-shrink-0" size={14} style={{ color: 'var(--accent)' }} />
-              <span>{pickWarning(matchingPhrases, matchingPicks.length - matchingPhrases)}</span>
+              <span>{pickWarning(matchingPhrases, matchingPicks.length - matchingPhrases, hasUnpickedRemoval)}</span>
             </div>
           )}
           <div className="flex flex-col gap-4">

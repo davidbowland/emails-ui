@@ -308,7 +308,19 @@ describe('ChangeImpact', () => {
   })
 
   it.each([
-    ['a removal itself', change({ kind: 'removeTrustedSender', value: '@shop.example' }), /to Spam$/],
+    [2, 'sender'],
+    [3, 'senders'],
+  ])('says a removal, one of %s, was counted with the others', (removals, noun) => {
+    const impact = change({ kind: 'removeTrustedSender', value: '@shop.example' })
+    render(<ChangeImpact id="change" impact={impact} removals={removals} />)
+
+    expect(summary(impact, removals)).toBe(
+      `Would have sent none of 60 Inbox emails to Spam We counted this as if you also removed the other trusted ${noun} suggested here.`,
+    )
+  })
+
+  it.each([
+    ['the only removal', change({ kind: 'removeTrustedSender', value: '@shop.example' }), /to Spam$/],
     ['a change with no emails checked', change({ checked: 0, unknown: 3 }), /filter results\.$/],
   ])('does not mention removals for %s', (_name, impact, ending) => {
     render(<ChangeImpact id="change" impact={impact} removals={1} />)

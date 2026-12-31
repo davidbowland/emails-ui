@@ -44,7 +44,7 @@ const caughtNowSentence = (signals: string[]): string =>
 
 const reasonSentence = (
   { outcome, removalIsEnough, sensitivity, signals }: SpamExplanation,
-  { hasSuggestions, needsRemoval, offersRemoval }: Omit<ExplanationProps, 'explanation'>,
+  { hasSuggestions, offersOtherChanges, offersRemoval }: Omit<ExplanationProps, 'explanation'>,
 ): string => {
   const nothingSuspicious = signals.length === 0
   switch (outcome) {
@@ -54,7 +54,7 @@ const reasonSentence = (
         signals.includes('dmarc-fail')
           ? 'You trust this sender, and we verified the server that sent this email, so your spam filter let it through.'
           : 'You trust this sender, so your spam filter lets their mail through when we can verify it.',
-        ...(needsRemoval
+        ...(offersOtherChanges
           ? [
               'Any other change here will catch mail like it only if you also remove every trusted entry for this sender.',
             ]
@@ -77,8 +77,8 @@ const reasonSentence = (
 export interface ExplanationProps {
   explanation: SpamExplanation
   hasSuggestions: boolean
-  // Whether the dialog offers changes that do nothing while the sender is trusted.
-  needsRemoval: boolean
+  // Whether the dialog offers any change besides removing a trusted sender. Those do nothing while the sender is trusted.
+  offersOtherChanges: boolean
   offersRemoval: boolean
 }
 

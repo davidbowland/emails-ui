@@ -243,7 +243,13 @@ const showsResult = ({ checked, unknown }: SpamChangeImpact): boolean => checked
 
 // Whether the count rests on trusted sender removals the row itself does not make.
 const showsRemoval = ({ checked, kind }: SpamChangeImpact, removals: number): boolean =>
-  removals > 0 && checked > 0 && kind !== 'removeTrustedSender'
+  checked > 0 && removals > (kind === 'removeTrustedSender' ? 1 : 0)
+
+const removalNoun = ({ kind }: SpamChangeImpact, removals: number): string => {
+  const isRemoval = kind === 'removeTrustedSender'
+  const others = isRemoval ? removals - 1 : removals
+  return `the ${isRemoval ? 'other ' : ''}trusted ${others === 1 ? 'sender' : 'senders'}`
+}
 
 // The ids of ChangeImpact's lines, without its email list, for an aria-describedby that stays short.
 export const changeSummaryIds = (id: string, impact: SpamChangeImpact, removals: number): string =>
@@ -256,8 +262,8 @@ export const changeSummaryIds = (id: string, impact: SpamChangeImpact, removals:
 export interface ChangeImpactProps {
   id: string
   impact: SpamChangeImpact
-  // How many trusted sender removals were checked in the same request. The API counts the other changes as if those
-  // were made too.
+  // How many trusted sender removals were checked in the same request. The API counts every change as if all of
+  // those were made too.
   removals: number
 }
 
@@ -280,7 +286,7 @@ export const ChangeImpact = ({ id, impact, removals }: ChangeImpactProps): React
       )}
       {showsRemoval(impact, removals) && (
         <span className="mt-1.5 block pl-[18px] text-xs" id={removalTextId(id)} style={LINE_STYLE}>
-          We counted this as if you also removed the trusted {removals === 1 ? 'sender' : 'senders'} suggested here.
+          We counted this as if you also removed {removalNoun(impact, removals)} suggested here.
         </span>
       )}
       {unknown > 0 && (

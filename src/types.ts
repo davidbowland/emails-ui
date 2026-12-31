@@ -172,12 +172,13 @@ export interface SignedUrl {
 }
 
 // Only changes that make the filter stricter. The API drops any other kind before it reaches
-// the UI. For raiseSensitivity, `value` is the new SpamSensitivity.
+// the UI. For raiseSensitivity, `value` is the new SpamSensitivity; for
+// blockSuspiciousSenders, it is always 'on'.
 export type SpamSuggestionKind =
   'addBlockPhrase' | 'blockSuspiciousSenders' | 'removeTrustedSender' | 'raiseSensitivity'
 
 // How much mail a suggestion would catch, from least to most. The API sorts by it; the UI groups by
-// it and picks targeted and broader suggestions for the user.
+// it and picks targeted and broader suggestions for the user, except blockSuspiciousSenders.
 export type SpamSuggestionLevel = 'targeted' | 'broader' | 'aggressive'
 
 export interface SpamSuggestion {
